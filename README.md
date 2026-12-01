@@ -53,5 +53,7 @@ python3 tools/build_samples.py /path/to/raw-wavs
 
 ## Publishing
 
-The site is static: copy the folder to any web host, or enable GitHub Pages on the repository
-and point it at the root.
+The site is live on GitHub Pages: <https://gabrielheinrich.github.io/digital-audio-lessons/>
+
+It is served from the root of the `main` branch, so every push to `main` updates the site
+within a minute or two. The site is static, so it can also be copied to any other web host.
