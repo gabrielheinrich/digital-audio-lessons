@@ -14,14 +14,14 @@
   </header>
 
   <section class="card">
-    <h2>Lesson 1 · 60 minutes <span class="tag">today</span></h2>
+    <h2>Lesson 1 · 60 minutes</h2>
     <p class="muted">From sound in the air to numbers in a file, plus MIDI and one DAW question: why do dropouts happen? Suggested minutes are per page.</p>
     <div class="lesson-path" id="path1"></div>
   </section>
 
   <section class="card">
     <h2>Lesson 2 · Inside the DAW</h2>
-    <p class="muted">Threads, cores, precision, sample streaming. Deeper material that we skip today.</p>
+    <p class="muted">Threads, cores, precision, sample streaming. Deeper material for a second session.</p>
     <div class="lesson-path" id="path2"></div>
   </section>
 
@@ -51,7 +51,7 @@
         `<a href="${it.file}">${it.min ? `<span class="min">~${it.min} min</span>` : ''}<span class="n">${base + i + 1}</span><b>${it.title}</b><span>${it.sub}</span></a>`).join('');
     };
     fill('path1', 0); fill('path2', 1); fill('path3', 2);
-    // today's lesson also includes page 9
+    // lesson 1 also includes page 9
     const p9 = DAL.PAGES[1].items[0];
     document.getElementById('path1').insertAdjacentHTML('beforeend', `<a href="${p9.file}"><span class="min">~${p9.min} min</span><span class="n">9</span><b>${p9.title}</b><span>${p9.sub}</span></a>`);
   })();

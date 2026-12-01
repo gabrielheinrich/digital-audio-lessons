@@ -8,17 +8,17 @@
   // ------------------------------------------------------------------ site map
   DAL.PAGES = [
     { part: 'Part 1 · Sound becomes numbers', items: [
-      { file: '01-sound.html', title: 'Sound as a signal', sub: 'waveform, frequency, amplitude, decibels', today: true, min: 8 },
-      { file: '02-bits.html', title: 'Bits and bytes', sub: 'how a computer counts', today: true, min: 6 },
-      { file: '03-numbers.html', title: 'Integers and floats', sub: '16-bit, 24-bit, 32-bit float', today: true, min: 7 },
-      { file: '04-sampling.html', title: 'Sampling (A/D)', sub: 'sample rate, Nyquist, aliasing', today: true, min: 9 },
-      { file: '05-bitdepth.html', title: 'Quantization (bit depth)', sub: 'resolution, noise floor, dither', today: true, min: 7 },
-      { file: '06-reconstruction.html', title: 'Back to sound (D/A)', sub: 'reconstruction, the staircase myth', today: true, min: 4 },
-      { file: '07-memory.html', title: 'Audio in memory and files', sub: 'WAV bytes, channels, bit rate', today: true, min: 7 },
-      { file: '08-midi.html', title: 'MIDI messages', sub: 'status and data bytes, note numbers', today: true, min: 7 },
+      { file: '01-sound.html', title: 'Sound as a signal', sub: 'waveform, frequency, amplitude, decibels', min: 8 },
+      { file: '02-bits.html', title: 'Bits and bytes', sub: 'how a computer counts', min: 6 },
+      { file: '03-numbers.html', title: 'Integers and floats', sub: '16-bit, 24-bit, 32-bit float', min: 7 },
+      { file: '04-sampling.html', title: 'Sampling (A/D)', sub: 'sample rate, Nyquist, aliasing', min: 9 },
+      { file: '05-bitdepth.html', title: 'Quantization (bit depth)', sub: 'resolution, noise floor, dither', min: 7 },
+      { file: '06-reconstruction.html', title: 'Back to sound (D/A)', sub: 'reconstruction, the staircase myth', min: 4 },
+      { file: '07-memory.html', title: 'Audio in memory and files', sub: 'WAV bytes, channels, bit rate', min: 7 },
+      { file: '08-midi.html', title: 'MIDI messages', sub: 'status and data bytes, note numbers', min: 7 },
     ]},
     { part: 'Part 2 · Inside the DAW', items: [
-      { file: '09-buffers.html', title: 'Buffer size and latency', sub: 'the audio callback, dropouts', today: true, min: 5 },
+      { file: '09-buffers.html', title: 'Buffer size and latency', sub: 'the audio callback, dropouts', min: 5 },
       { file: '10-threads.html', title: 'Threads and cores', sub: 'the real-time thread, multi-core mixing' },
       { file: '11-precision.html', title: 'Headroom and precision', sub: 'float vs fixed, 32 vs 64 bit, oversampling' },
       { file: '12-streaming.html', title: 'Sample libraries and latency compensation', sub: 'disk streaming, plugin delay compensation' },
