@@ -19,7 +19,8 @@
     <div class="controls" id="c1"></div>
     <div class="btnrow" id="p1"></div>
     <canvas id="wave1" height="200"></canvas>
-    <div class="legend"><span><i style="background:var(--in)"></i>signal (pressure / voltage / number) over time</span></div>
+    <div class="legend"><span><i style="background:var(--in)"></i>signal (pressure / voltage / number) over time</span><span class="muted">hover to read one sample</span></div>
+    <div class="readout" id="r1h">hover over the waveform to read a single sample</div>
     <canvas id="spec1" height="170"></canvas>
     <div class="readout" id="r1"></div>
   </section>
@@ -117,6 +118,7 @@
     return x;
   }
   const player = DAL.player(document.getElementById('p1'), { label: 'Play tone', loop: true, sr: SR, render });
+  let hoverX = -1;
   const wave1 = DAL.canvas('#wave1', { height: 200, draw: (ctx, w, h) => {
     const box = { x: 44, y: 10, w: w - 54, h: h - 30 };
     DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
@@ -124,7 +126,21 @@
     DAL.drawWave(ctx, x.subarray(0, win), box, { color: DAL.color.in(), lineWidth: 2 });
     DAL.text(ctx, '+1.0', 4, box.y + 10, { mono: true }); DAL.text(ctx, '0', 4, box.y + box.h / 2 + 4, { mono: true }); DAL.text(ctx, '−1.0', 4, box.y + box.h, { mono: true });
     for (let i = 0; i <= 10; i++) DAL.text(ctx, (i * 2) + ' ms', box.x + i / 10 * box.w, h - 4, { align: i === 10 ? 'right' : i === 0 ? 'left' : 'center' });
+    // hover: show the exact number under the mouse
+    if (hoverX >= 0) {
+      const frac = DAL.clamp((hoverX - box.x) / box.w, 0, 1), i = Math.round(frac * (win - 1)), v = x[i], px = box.x + i / (win - 1) * box.w, py = box.y + box.h / 2 - v * box.h / 2;
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(px, box.y); ctx.lineTo(px, box.y + box.h); ctx.stroke(); ctx.beginPath(); ctx.moveTo(box.x, py); ctx.lineTo(box.x + box.w, py); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = DAL.color.out(); ctx.beginPath(); ctx.arc(px, py, 5, 0, 7); ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      const label = `t = ${(i / SR * 1000).toFixed(3)} ms   sample ${i}   value ${v.toFixed(4)}`;
+      ctx.font = '12px ' + getComputedStyle(document.documentElement).getPropertyValue('--mono'); const tw = ctx.measureText(label).width + 14;
+      const lx = px + 12 + tw > box.x + box.w ? px - 12 - tw : px + 12, ly = DAL.clamp(py - 28, box.y, box.y + box.h - 22);
+      ctx.fillStyle = 'rgba(14,17,23,.92)'; ctx.fillRect(lx, ly, tw, 22); ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 1; ctx.strokeRect(lx + .5, ly + .5, tw - 1, 21);
+      DAL.text(ctx, label, lx + 7, ly + 15, { color: '#fff', mono: true, size: 12 });
+      DAL.readout('#r1h', `at <b>${(i / SR * 1000).toFixed(3)} ms</b> (sample number ${i} of ${SR.toLocaleString('en')} per second) the signal is <b>${v.toFixed(4)}</b>  →  ${v === 0 ? 'silence line' : DAL.fmt.db(DAL.db(v)) + ' below full scale' + (v < 0 ? ', pushing the other way (negative)' : '')}`);
+    } else DAL.readout('#r1h', 'hover over the waveform to read a single sample');
   } });
+  document.getElementById('wave1').addEventListener('mousemove', e => { hoverX = e.clientX - e.target.getBoundingClientRect().left; wave1.redraw(); });
+  document.getElementById('wave1').addEventListener('mouseleave', () => { hoverX = -1; wave1.redraw(); });
   const spec1 = DAL.canvas('#spec1', { height: 170, draw: (ctx, w, h) => {
     const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
     const x = render(); const db = DAL.spectrumDb(x, 8192, { offset: 2000 });
