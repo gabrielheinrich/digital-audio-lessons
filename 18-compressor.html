@@ -32,6 +32,14 @@
     if wanted < smoothed: smoothed += (wanted − smoothed) · attackCoef    <span class="c"># going down: fast</span>
     else:                 smoothed += (wanted − smoothed) · releaseCoef   <span class="c"># coming back: slow</span>
     y = x · fromDb(smoothed + makeup)</pre>
+    <h3>Sample by sample: attack or release?</h3>
+    <p class="muted">The same compressor, with the knobs above, on a tiny stretch of sound: a quiet tone that suddenly gets loud and then quiet again. For every sample the compressor asks one question: <b>is the gain I want lower than the gain I have?</b> If yes it moves with the attack coefficient (fast), if no with the release coefficient (slow). The background shows which of the two is active; scrub or step through and read the arithmetic of each sample.</p>
+    <div class="controls" id="c1z"></div>
+    <div class="btnrow" id="p1z"></div>
+    <canvas id="zoom" height="340"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>input</span><span><i style="background:#fff"></i>detected level</span><span><i style="background:var(--err)"></i>threshold</span><span><i style="background:#8b93a7"></i>gain the rule wants (jumps)</span><span><i style="background:var(--out)"></i>smoothed gain (what is applied)</span><span><i style="background:rgba(255,95,162,.35)"></i>attack active</span><span><i style="background:rgba(126,231,135,.3)"></i>release active</span></div>
+    <div class="readout" id="r1z"></div>
+    <p class="note">With the <b>peak</b> detector the level dips to zero twice in every wave cycle, so the mode flickers between attack and release inside each cycle: the smoothing is what turns that flicker into a steady gain. Switch the detector above to <b>RMS</b> and the flicker disappears, because the level is averaged over a few milliseconds first.</p>
   </section>
 
   <section class="card">
@@ -147,11 +155,61 @@
     if (pos >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(top.x + pos * top.w, top.y); ctx.lineTo(top.x + pos * top.w, bot.y + bot.h); ctx.stroke(); }
   } });
   function update() {
-    if (!src) return; compute(); curveC.redraw(); timeC.redraw(); pWet.refresh();
+    if (!src) return; compute(); curveC.redraw(); timeC.redraw(); pWet.refresh(); zoomRedraw();
     let mx = 0, sum = 0; for (let i = 0; i < cur.gr.length; i++) { mx = Math.min(mx, cur.gr[i]); sum += cur.gr[i]; }
     const p = params();
     DAL.readout('#r1', `attack ${DAL.fmt.ms(p.attack)}   release ${DAL.fmt.ms(p.release)}   ratio ${p.ratio === Infinity ? '∞' : p.ratio}:1 above ${p.thresh} dB\nmax gain reduction <b>${mx.toFixed(1)} dB</b>   average ${(sum / cur.gr.length).toFixed(1)} dB   input peak ${DAL.fmt.db(DAL.db(DAL.peak(src)))} → output peak ${DAL.fmt.db(DAL.db(DAL.peak(cur.y)))}   input RMS ${DAL.fmt.db(DAL.db(DAL.rms(src)))} → output RMS ${DAL.fmt.db(DAL.db(DAL.rms(cur.y)))}`);
   }
+  // ---- sample-by-sample zoom: attack vs release -----------------------------------------------
+  const c1z = document.getElementById('c1z'), p1z = document.getElementById('p1z');
+  const ZN = 3000; // samples in the zoom window
+  const burst = (() => { const x = new Float32Array(ZN); for (let i = 0; i < ZN; i++) { const amp = i < 800 || i >= 1900 ? DAL.fromDb(-30) : DAL.fromDb(-3); x[i] = amp * Math.sin(2 * Math.PI * 1000 * i / SR); } return x; })();
+  const zSig = DAL.buttons(c1z, { label: 'sound', value: 'burst', options: [{ value: 'burst', label: 'quiet → loud → quiet tone' }, { value: 'sound', label: 'the sound above (around its first hit)' }], onChange: () => { zoomPos.set(0); zoomRedraw(); } });
+  const zoomPos = DAL.slider(c1z, { label: 'sample', min: 0, max: ZN - 1, step: 1, value: 0, width: 360, fmt: v => v.toLocaleString('en'), onChange: () => zoomRedraw() });
+  let zAuto = null;
+  const zStop = () => { if (zAuto) clearInterval(zAuto); zAuto = null; zAutoBtn.textContent = 'Auto-play'; };
+  const zMove = d => { zStop(); zoomPos.set(Math.max(0, Math.min(ZN - 1, zoomPos.value + d))); zoomRedraw(); };
+  DAL.button(p1z, '◂ 10', () => zMove(-10)); DAL.button(p1z, '◂ 1', () => zMove(-1)); DAL.button(p1z, '1 ▸', () => zMove(1), 'primary'); DAL.button(p1z, '10 ▸', () => zMove(10));
+  const zAutoBtn = DAL.button(p1z, 'Auto-play', () => { if (zAuto) { zStop(); return; } zAutoBtn.textContent = 'Pause'; zAuto = setInterval(() => { if (zoomPos.value >= ZN - 1) { zStop(); return; } zoomPos.set(Math.min(ZN - 1, zoomPos.value + 6)); zoomRedraw(); }, 40); });
+  DAL.button(p1z, 'Reset', () => { zStop(); zoomPos.set(0); zoomRedraw(); });
+  const zoomInput = () => { if (zSig.value === 'burst' || !src) return burst; let pk = 0, at = 0; for (let i = 0; i < src.length; i++) if (Math.abs(src[i]) > pk) { pk = Math.abs(src[i]); at = i; } const o = Math.max(0, at - 600); return src.subarray(o, o + ZN); };
+  function zoomData() {
+    const x = zoomInput(), p = params(), r = compress(x, p);
+    const aA = Math.exp(-1 / (Math.max(0.01, p.attack) / 1000 * SR)), aR = Math.exp(-1 / (Math.max(1, p.release) / 1000 * SR));
+    const wanted = new Float32Array(x.length), attack = new Uint8Array(x.length);
+    for (let i = 0; i < x.length; i++) { wanted[i] = Math.min(0, computer(r.lvl[i], p.thresh, p.ratio, p.knee) - r.lvl[i]); attack[i] = wanted[i] < (i ? r.gr[i - 1] : 0) ? 1 : 0; }
+    return { x, p, r, wanted, attack, aA, aR };
+  }
+  const zoomC = DAL.canvas('#zoom', { height: 340, draw: (ctx, w, h) => {
+    const d = zoomData(), n = d.x.length, i = zoomPos.value;
+    const top = { x: 56, y: 10, w: w - 66, h: 150 }, bot = { x: 56, y: 180, w: w - 66, h: 130 };
+    const fx = k => top.x + k / (n - 1) * top.w;
+    // mode shading (merge runs so it stays fast)
+    for (let k = 0, s0 = 0; k <= n; k++) { if (k === n || d.attack[k] !== d.attack[s0]) { ctx.fillStyle = d.attack[s0] ? 'rgba(255,95,162,.16)' : 'rgba(126,231,135,.10)'; ctx.fillRect(fx(s0), top.y, fx(k - 1) - fx(s0) + 1, bot.y + bot.h - top.y); s0 = k; } }
+    DAL.drawGrid(ctx, top, { rows: 4, cols: 6 }); DAL.drawGrid(ctx, bot, { rows: 3, cols: 6, zero: false });
+    const amp = Math.max(0.1, DAL.peak(d.x) * 1.1);
+    DAL.drawWave(ctx, d.x, top, { color: DAL.color.in(), lineWidth: 1, min: -amp, max: amp });
+    const env = new Float32Array(n); for (let k = 0; k < n; k++) env[k] = DAL.fromDb(d.r.lvl[k]);
+    DAL.drawWave(ctx, env, top, { color: '#fff', lineWidth: 1.2, min: -amp, max: amp });
+    const ty = top.y + top.h / 2 - DAL.fromDb(d.p.thresh) / amp * top.h / 2;
+    if (ty > top.y) { ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(top.x, ty); ctx.lineTo(top.x + top.w, ty); ctx.stroke(); ctx.setLineDash([]); DAL.text(ctx, 'threshold ' + d.p.thresh + ' dB', top.x + top.w - 6, ty - 4, { align: 'right', color: DAL.color.err() }); }
+    DAL.text(ctx, 'input, detected level', top.x + 6, top.y + 12);
+    const gmin = Math.min(-6, Math.floor(Math.min(...Array.from(d.wanted)) / 6) * 6);
+    DAL.drawWave(ctx, d.wanted, bot, { color: '#8b93a7', lineWidth: 1, min: gmin, max: 0 });
+    DAL.drawWave(ctx, d.r.gr, bot, { color: DAL.color.out(), lineWidth: 2.2, min: gmin, max: 0 });
+    DAL.text(ctx, '0 dB', 6, bot.y + 10, { mono: true }); DAL.text(ctx, gmin + ' dB', 6, bot.y + bot.h, { mono: true });
+    DAL.text(ctx, 'gain: wanted (grey) vs smoothed (amber)', bot.x + 6, bot.y + 12);
+    // cursor
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(fx(i), top.y); ctx.lineTo(fx(i), bot.y + bot.h); ctx.stroke();
+    ctx.fillStyle = DAL.color.out(); ctx.beginPath(); ctx.arc(fx(i), bot.y + bot.h - (d.r.gr[i] - gmin) / -gmin * bot.h, 5, 0, 7); ctx.fill();
+    for (let k = 0; k <= 6; k++) DAL.text(ctx, DAL.fmt.ms(n * k / 6 / SR * 1000), top.x + k / 6 * top.w, h - 8, { align: k === 0 ? 'left' : k === 6 ? 'right' : 'center' });
+    // readout
+    const f = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(4);
+    const gPrev = i ? d.r.gr[i - 1] : 0, isA = d.attack[i], coef = isA ? d.aA : d.aR, lvl = d.r.lvl[i];
+    let since = i; while (since > 0 && d.attack[since - 1] === isA) since--;
+    DAL.readout('#r1z', `sample ${i}:  x = ${f(d.x[i])}  →  level = 20·log10(${d.p.detector === 'rms' ? 'rms' : '|x|'}) = <b>${lvl.toFixed(1)} dB</b>  ${lvl > d.p.thresh ? '<span class="err">above</span>' : '<span class="ok">below</span>'} the threshold (${d.p.thresh} dB) by ${Math.abs(lvl - d.p.thresh).toFixed(1)} dB\nrule: wanted gain = ${f(d.wanted[i])} dB     gain I have (previous sample) = ${f(gPrev)} dB     wanted ${isA ? '<' : '≥'} have  →  <b class="${isA ? 'err' : 'ok'}">${isA ? 'ATTACK' : 'RELEASE'}</b> coefficient ${coef.toFixed(5)} (${isA ? DAL.fmt.ms(d.p.attack) : DAL.fmt.ms(d.p.release)})${since < i ? ', active since sample ' + since : ', switched on this sample'}\nnew gain = ${coef.toFixed(5)} · ${f(gPrev)} + ${(1 - coef).toFixed(5)} · ${f(d.wanted[i])} = <b>${f(d.r.gr[i])} dB</b>     output y = ${f(d.x[i])} · 10^(${f(d.r.gr[i])}/20) · makeup = <b>${f(d.r.y[i])}</b>`);
+  } });
+  function zoomRedraw() { zoomC.redraw(); }
   load();
 
   // ---- limiter / lookahead -------------------------------------------------------------------
