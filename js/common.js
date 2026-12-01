@@ -111,12 +111,41 @@
 
   // ------------------------------------------------------------------ audio context + samples
   let _ctx = null;
+  // iOS: Web Audio follows the ringer (silent) switch unless the page's audio session is
+  // "playback". Ask for that where the API exists (iOS 17+); older iOS gets the fallback
+  // below (a looping silent <audio> element started on the first touch).
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  let unlocked = false;
+  function unlockIOS() {
+    if (unlocked) return; unlocked = true;
+    try {
+      if (navigator.audioSession) return;
+      const a = document.createElement('audio');
+      a.setAttribute('x-webkit-airplay', 'deny');
+      a.loop = true; a.preload = 'auto'; a.volume = 0.01;
+      // ~0.05 s of silence as a WAV data URL
+      const n = 2205, hdr = 44, buf = new ArrayBuffer(hdr + n * 2), dv = new DataView(buf);
+      const str = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+      str(0, 'RIFF'); dv.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+      dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, 44100, true); dv.setUint32(28, 44100 * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      str(36, 'data'); dv.setUint32(40, n * 2, true);
+      let b = ''; const u8 = new Uint8Array(buf); for (let i = 0; i < u8.length; i++) b += String.fromCharCode(u8[i]);
+      a.src = 'data:audio/wav;base64,' + btoa(b);
+      const p = a.play(); if (p && p.catch) p.catch(() => {});
+    } catch (e) {}
+    const c = DAL.ctx(); if (c.state !== 'running') c.resume().catch(() => {});
+  }
+  const iOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (iOS) ['touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, unlockIOS, { capture: true, passive: true }));
   DAL.ctx = function () {
     if (!_ctx) {
       _ctx = new (window.AudioContext || window.webkitAudioContext)();
       _ctx.onstatechange = () => {};
+      // iOS reports 'interrupted' after a phone call, screen lock or tab switch; resume on return.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden && _ctx.state !== 'running') _ctx.resume().catch(() => {}); });
     }
-    if (_ctx.state === 'suspended') _ctx.resume();
+    if (_ctx.state !== 'running' && _ctx.state !== 'closed') { const p = _ctx.resume(); if (p && p.catch) p.catch(() => {}); }
     return _ctx;
   };
   DAL.sr = () => DAL.ctx().sampleRate;
