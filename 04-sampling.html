@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sampling (A/D)</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Sampling: from a wave to a list of numbers</h1>
+    <p class="lead">The analog-to-digital converter (A/D) in your interface measures the voltage from the microphone at a fixed, very fast rhythm and writes down each measurement. The rhythm is the <b>sample rate</b>: 44 100 or 48 000 measurements per second. Each measurement is a <b>sample</b>. The whole recording is just the list.</p>
+  </header>
+
+  <section class="card">
+    <h2>Taking samples</h2>
+    <p class="muted">Cyan: the real, continuous wave. Amber dots: the samples the converter writes down. Amber line: what comes back out of the D/A converter from those dots alone. Raise the frequency past half the sample rate and watch the output become a <i>different</i>, lower note: an <b>alias</b>.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="240"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="formula">Nyquist frequency = sample rate / 2 &nbsp;&nbsp; → the highest frequency that survives. 48 000 Hz → 24 000 Hz. Anything above folds back down.</div>
+  </section>
+
+  <section class="card">
+    <h2>Hear the folding</h2>
+    <p class="muted">A tone sweeps from 100 Hz up to 20 kHz. Sample it at a low rate without any protective filter, and listen to what comes out: the pitch climbs, hits the Nyquist "ceiling", and bounces back down.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="220"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>frequency we put in</span><span><i style="background:var(--out)"></i>frequency that comes out</span><span><i style="background:var(--err)"></i>Nyquist ceiling</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Real music at low sample rates</h2>
+    <p class="muted">The converter in your interface has an <b>anti-aliasing filter</b> in front of it: it removes everything above Nyquist <i>before</i> measuring, so nothing can fold down. Switch it off here to hear why it exists.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="w3" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original spectrum</span><span><i style="background:var(--out)"></i>after sampling at the chosen rate</span></div>
+    <div class="blocks"><div class="blk in">microphone<small>continuous voltage</small></div><span class="arr">→</span><div class="blk">anti-alias filter<small>removes &gt; sr/2</small></div><span class="arr">→</span><div class="blk">sample &amp; hold<small>sr times per second</small></div><span class="arr">→</span><div class="blk out">numbers<small>one per sample</small></div></div>
+  </section>
+
+  <section class="card">
+    <h2>The usual sample rates</h2>
+    <table>
+      <tr><th>Rate</th><th>Nyquist</th><th>Where</th></tr>
+      <tr><td class="mono">44 100 Hz</td><td class="mono">22 050 Hz</td><td>CD, most music production. Chosen in 1979 to fit video tape recorders used as digital storage.</td></tr>
+      <tr><td class="mono">48 000 Hz</td><td class="mono">24 000 Hz</td><td>Film, TV, games, most DAW sessions for media. Divides nicely into frame rates.</td></tr>
+      <tr><td class="mono">88.2 / 96 kHz</td><td class="mono">44.1 / 48 kHz</td><td>High-resolution recording; useful for heavy pitch shifting and some plugin processing (see the precision page).</td></tr>
+      <tr><td class="mono">192 kHz</td><td class="mono">96 kHz</td><td>Sound design (slow down a recording 4× and still have content up to 24 kHz).</td></tr>
+      <tr><td class="mono">8 000 Hz</td><td class="mono">4 000 Hz</td><td>Telephone. That is why phones sound like phones.</td></tr>
+    </table>
+    <p class="note">Humans hear up to about 20 kHz (less with age). 44.1 and 48 kHz were chosen to cover that with a little margin for the anti-aliasing filter. A higher sample rate does not make the audible part "smoother" or more detailed; it only extends the ceiling.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: the sampling theorem, in one sentence <span class="lvl">optional</span></summary>
+    <p><b>If a signal contains no frequencies above half the sample rate, the samples describe it completely and it can be rebuilt exactly.</b> Not approximately: exactly. (Nyquist 1928, Shannon 1949.) The dots in the first demo are not a rough sketch of the wave; for frequencies below Nyquist there is only one smooth wave that passes through all of them, and the D/A converter finds it. The <a href="06-reconstruction.html">D/A page</a> shows how.</p>
+    <p>The wagon-wheel effect in films is the same thing: a camera samples 24 times per second, and a wheel spinning faster than 12 turns per second appears to turn slowly or backwards.</p>
+    <pre class="code" data-title="pseudo-code">for i in 0 .. seconds × sampleRate:
+    t = i / sampleRate              <span class="c"># time of this measurement</span>
+    samples[i] = measure(voltage(t)) <span class="c"># the A/D converter does this in hardware</span></pre>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: why "more samples" does not mean "a better curve" <span class="lvl">common misconception</span></summary>
+    <p>Pictures of samples as a staircase suggest that 96 kHz gives a "finer" staircase and therefore a more accurate wave. But the output of a converter is not a staircase (next pages). For any content below 20 kHz, 44.1 kHz already captures the wave exactly, and 96 kHz adds precisely nothing to it. What 96 kHz adds is room above 20 kHz, which matters for ultrasonic content, for slowing recordings down, and for some nonlinear effects (saturation) that create new high frequencies inside the plugin.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const OUT = 48000; // playback render rate
+  const toHz = v => 20 * Math.pow(1000, v); // 20 Hz .. 20 kHz
+  const RATES = [1000, 2000, 4000, 8000, 11025, 16000, 22050, 32000, 44100, 48000];
+
+  // ---- demo 1: taking samples ---------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const f1 = DAL.slider(c1, { label: 'frequency of the wave', min: 0, max: 1, step: 0.001, value: 0.44, width: 260, fmt: v => DAL.fmt.hz(toHz(v)), onChange: update1 });
+  const sr1 = DAL.slider(c1, { label: 'sample rate', min: 0, max: RATES.length - 1, step: 1, value: 3, width: 220, fmt: v => RATES[v].toLocaleString('en') + ' Hz', onChange: update1 });
+  const render1 = () => { const f = toHz(f1.value), sr = RATES[sr1.value]; const n = Math.round(1.5 * sr); return DAL.sincResample(DAL.sine(f, n, sr, 0.5), sr, OUT); };
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play what comes out', loop: true, sr: OUT, render: render1 });
+  const w1 = DAL.canvas('#w1', { height: 240, draw: (ctx, w, h) => {
+    const f = toHz(f1.value), sr = RATES[sr1.value];
+    const box = { x: 10, y: 10, w: w - 20, h: h - 36 };
+    DAL.drawGrid(ctx, box, { rows: 4, cols: 1 });
+    const W = Math.min(0.06, Math.max(24 / sr, 3 / f));           // window in seconds
+    DAL.drawCurve(ctx, t => Math.sin(2 * Math.PI * f * t), box, { xmin: 0, xmax: W, color: DAL.color.in(), lineWidth: 1.5 });
+    // samples
+    const nS = Math.floor(W * sr) + 1, dots = new Float32Array(nS);
+    for (let i = 0; i < nS; i++) dots[i] = Math.sin(2 * Math.PI * f * i / sr);
+    // reconstruction: a band-limited sine of the alias frequency, phase-correct
+    const k = Math.round(f / sr), fa = f - k * sr; // signed alias frequency (sign flips the phase)
+    DAL.drawCurve(ctx, t => Math.sin(2 * Math.PI * fa * t), box, { xmin: 0, xmax: W, color: DAL.color.out(), lineWidth: 2.5, dash: [6, 4] });
+    ctx.save(); ctx.fillStyle = DAL.color.out(); ctx.strokeStyle = DAL.color.out();
+    for (let i = 0; i < nS; i++) { const x = box.x + (i / sr) / W * box.w, y = box.y + box.h / 2 - dots[i] * box.h / 2; ctx.globalAlpha = .5; ctx.beginPath(); ctx.moveTo(x, box.y + box.h / 2); ctx.lineTo(x, y); ctx.stroke(); ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); }
+    ctx.restore();
+    for (let i = 0; i <= 4; i++) DAL.text(ctx, DAL.fmt.ms(W * 1000 * i / 4), box.x + i / 4 * box.w, h - 6, { align: i === 0 ? 'left' : i === 4 ? 'right' : 'center' });
+  } });
+  function update1() {
+    const f = toHz(f1.value), sr = RATES[sr1.value], ny = sr / 2;
+    const k = Math.round(f / sr), fa = Math.abs(f - k * sr);
+    w1.redraw(); p1.refresh();
+    DAL.readout('#r1', `sample rate <b>${sr.toLocaleString('en')} Hz</b> → one sample every ${(1e6 / sr).toFixed(1)} µs → Nyquist ceiling <b>${ny.toLocaleString('en')} Hz</b>\nwave in: ${DAL.fmt.hz(f)}   samples per period: ${(sr / f).toFixed(2)}\n` +
+      (f <= ny ? `<span class="ok">below the ceiling: comes out as exactly ${DAL.fmt.hz(f)}</span>` : `<span class="err">above the ceiling: comes out as an alias at ${DAL.fmt.hz(fa)} (${DAL.noteName(Math.round(DAL.hzToMidi(Math.max(fa, 1))))}), a note that was never played</span>`));
+  }
+  update1();
+
+  // ---- demo 2: sweep -------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const sr2 = DAL.slider(c2, { label: 'sample rate', min: 0, max: RATES.length - 1, step: 1, value: 4, width: 220, fmt: v => RATES[v].toLocaleString('en') + ' Hz', onChange: () => { w2.redraw(); p2.refresh(); } });
+  const SWEEP = 4, F0 = 100, F1 = 20000;
+  const sweepHz = t => F0 * Math.pow(F1 / F0, t / SWEEP);
+  const render2 = () => {
+    const sr = RATES[sr2.value], n = Math.round(SWEEP * sr), x = new Float32Array(n);
+    let ph = 0; for (let i = 0; i < n; i++) { ph += 2 * Math.PI * sweepHz(i / sr) / sr; x[i] = 0.4 * Math.sin(ph); }
+    return DAL.sincResample(x, sr, OUT);
+  };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play sweep', sr: OUT, render: render2, onPosition: frac => { pos2 = frac; w2.redraw(); } });
+  let pos2 = -1;
+  const w2 = DAL.canvas('#w2', { height: 220, draw: (ctx, w, h) => {
+    const sr = RATES[sr2.value], ny = sr / 2;
+    const box = { x: 60, y: 10, w: w - 70, h: h - 36 };
+    const fy = f => box.y + box.h - Math.log(f / 50) / Math.log(24000 / 50) * box.h;
+    ctx.strokeStyle = DAL.color.grid(); [100, 1000, 10000].forEach(f => { ctx.beginPath(); ctx.moveTo(box.x, fy(f)); ctx.lineTo(box.x + box.w, fy(f)); ctx.stroke(); DAL.text(ctx, DAL.fmt.hz(f), box.x - 6, fy(f) + 4, { align: 'right' }); });
+    DAL.drawCurve(ctx, t => Math.log(sweepHz(t)), box, { xmin: 0, xmax: SWEEP, ymin: Math.log(50), ymax: Math.log(24000), color: DAL.color.in(), lineWidth: 2 });
+    DAL.drawCurve(ctx, t => { const f = sweepHz(t), k = Math.round(f / sr); return Math.log(Math.max(1, Math.abs(f - k * sr))); }, box, { xmin: 0, xmax: SWEEP, ymin: Math.log(50), ymax: Math.log(24000), color: DAL.color.out(), lineWidth: 3 });
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(box.x, fy(ny)); ctx.lineTo(box.x + box.w, fy(ny)); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'Nyquist = ' + ny.toLocaleString('en') + ' Hz', box.x + box.w - 6, fy(ny) - 5, { align: 'right', color: DAL.color.err() });
+    if (pos2 >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(box.x + pos2 * box.w, box.y); ctx.lineTo(box.x + pos2 * box.w, box.y + box.h); ctx.stroke(); }
+    for (let i = 0; i <= SWEEP; i++) DAL.text(ctx, i + ' s', box.x + i / SWEEP * box.w, h - 6, { align: 'center' });
+  } });
+
+  // ---- demo 3: real music ------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  let src = null, srcName = 'orchestra_phrase', cache = {};
+  DAL.sampleSelect(c3, { label: 'sound', value: srcName, include: ['orchestra_phrase', 'piano_phrase', 'drum_loop', 'violin_A4', 'glock_C6', 'cymbal'], onChange: n => { srcName = n; load3(); } });
+  const sr3 = DAL.buttons(c3, { label: 'sample rate', value: 8000, options: [{ value: 48000, label: '48 000' }, { value: 22050, label: '22 050' }, { value: 11025, label: '11 025' }, { value: 8000, label: '8 000' }, { value: 4000, label: '4 000' }], onChange: update3 });
+  const aa = DAL.toggle(c3, { label: 'anti-aliasing filter before sampling', value: true, onChange: update3 });
+  function load3() { DAL.sample(srcName).then(x => { src = DAL.sincResample(x, DAL.sr(), OUT); cache = {}; update3(); }); }
+  const render3 = () => {
+    if (!src) return null;
+    const key = sr3.value + ':' + aa.value; if (cache[key]) return cache[key];
+    const sr = +sr3.value;
+    let low;
+    if (aa.value) low = DAL.sincResample(src, OUT, sr);            // proper: filter + decimate
+    else { const r = OUT / sr, n = Math.floor(src.length / r); low = new Float32Array(n); for (let i = 0; i < n; i++) low[i] = src[Math.round(i * r)]; } // naive: just skip samples
+    return cache[key] = DAL.sincResample(low, sr, OUT);           // D/A reconstruction
+  };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play', loop: true, sr: OUT, render: render3 });
+  const w3 = DAL.canvas('#w3', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!src) return;
+    const y = render3(); const off = Math.floor(src.length * 0.3);
+    const avg = (x) => { const N = 4096, acc = new Float32Array(N / 2); let c = 0; for (let o = off; o + N < x.length && c < 24; o += 16384, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 24; } return acc; };
+    DAL.drawSpectrum(ctx, avg(src), box, { sr: OUT, dbMin: -90, dbMax: 0, color: DAL.color.in(), fill: true });
+    DAL.drawSpectrum(ctx, avg(y), box, { sr: OUT, dbMin: -90, dbMax: 0, color: DAL.color.out(), labels: false, lineWidth: 2 });
+    const ny = sr3.value / 2, fx = f => box.x + Math.log(f / 20) / Math.log(20000 / 20) * box.w;
+    if (ny < 20000) { ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(fx(ny), box.y); ctx.lineTo(fx(ny), box.y + box.h); ctx.stroke(); ctx.setLineDash([]); DAL.text(ctx, 'Nyquist ' + ny.toLocaleString('en') + ' Hz', fx(ny) + 4, box.y + 14, { color: DAL.color.err() }); }
+  } });
+  function update3() { w3.redraw(); p3.refresh(); }
+  load3();
+})();
+</script>
+</body>
+</html>

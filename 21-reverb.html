@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Algorithmic reverb</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Algorithmic reverb: building a hall from delays</h1>
+    <p class="lead">Instead of recording a real room, an algorithmic reverb <b>imitates</b> one with a handful of delays that feed back into themselves. The whole classic design (Schroeder, 1962) is two building blocks: a <b>comb filter</b> for the long, decaying echoes, and an <b>allpass filter</b> to blur them into a smooth wash. Every reverb plugin on your computer is a descendant of this.</p>
+  </header>
+
+  <section class="card">
+    <h2>Block 1: the comb filter (a delay that feeds back)</h2>
+    <p class="muted">One click in, and the delay repeats it forever, each time quieter by the feedback amount. Look at the spectrum: a delay with feedback boosts every frequency whose period fits the delay, giving regular "teeth". Short delays sound like a pitch (a comb filter <i>is</i> a plucked string); long ones sound like a flutter echo.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <div class="row"><div class="col"><canvas id="w1a" height="170"></canvas></div><div class="col"><canvas id="w1b" height="170"></canvas></div></div>
+    <div class="blocks"><div class="blk in">input</div><span class="arr">→</span><div class="blk">+</div><span class="arr">→</span><div class="blk hi">delay D<small id="d1txt"></small></div><span class="arr">→</span><div class="blk out">output</div><span class="arr" title="feedback">↩ × g</span></div>
+    <div class="formula">y[n] = x[n] + g · y[n − D] &nbsp;&nbsp;&nbsp; (g = feedback, D = delay in samples)</div>
+  </section>
+
+  <section class="card">
+    <h2>Block 2: the allpass filter (the same delay, made invisible)</h2>
+    <p class="muted">Add a second path that subtracts a little of the input directly, and something remarkable happens: the echoes are still there, but the spectrum becomes perfectly flat. An allpass changes <i>when</i> things arrive without changing <i>which</i> frequencies get through. Reverbs use it to multiply the number of echoes without colouring the sound.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <div class="row"><div class="col"><canvas id="w2a" height="170"></canvas></div><div class="col"><canvas id="w2b" height="170"></canvas></div></div>
+    <div class="formula">y[n] = −g · x[n] + x[n − D] + g · y[n − D]</div>
+  </section>
+
+  <section class="card">
+    <h2>The Schroeder reverb: 4 combs in parallel, 2 allpasses in series</h2>
+    <p class="muted">Four combs with different, carefully chosen delay times add up to an irregular, dense pattern of echoes. Two allpasses then smear every echo into many. Decay time sets the feedback of the combs; damping makes each echo a little darker than the one before, like air and curtains do.</p>
+    <div class="blocks">
+      <div class="blk in">input</div><span class="arr">→</span>
+      <div class="blk">pre-delay</div><span class="arr">→</span>
+      <div class="blk hi">comb 29.7 ms<br>comb 37.1 ms<br>comb 41.1 ms<br>comb 43.7 ms<small>in parallel, each with damping</small></div><span class="arr">→</span>
+      <div class="blk">Σ</div><span class="arr">→</span>
+      <div class="blk">allpass 5.0 ms</div><span class="arr">→</span>
+      <div class="blk">allpass 1.7 ms</div><span class="arr">→</span>
+      <div class="blk out">mix with dry</div>
+    </div>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="w3" height="210"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>impulse response of this reverb (one click in)</span><span><i style="background:var(--out)"></i>its level in dB</span><span><i style="background:var(--err)"></i>−60 dB = the reverb time</span></div>
+    <canvas id="w4" height="150"></canvas>
+    <div class="readout" id="r3"></div>
+    <div class="formula">feedback g = 10<sup>−3 · D / RT60</sup> &nbsp;&nbsp;→ after RT60 seconds the echoes have lost 60 dB, whatever the delay length</div>
+    <pre class="code" data-title="pseudo-code">for each sample x:
+    s = 0
+    for each comb c:                                   <span class="c"># 4 combs in parallel</span>
+        out = c.buffer[c.pos]                          <span class="c"># what went in D samples ago</span>
+        c.lowpassState += damping · (out − c.lowpassState)   <span class="c"># darken the echo</span>
+        c.buffer[c.pos] = x + g · c.lowpassState
+        c.pos = (c.pos + 1) mod c.D
+        s += out
+    for each allpass a:                                <span class="c"># 2 allpasses in series</span>
+        delayed = a.buffer[a.pos]
+        a.buffer[a.pos] = s + g · delayed
+        s = delayed − g · s
+        a.pos = (a.pos + 1) mod a.D
+    y = dry · x + wet · s</pre>
+    <p class="note real">Modern reverbs (Lexicon, Valhalla, the DAW's stock reverbs) use 8–16 delay lines connected by a mixing matrix (an FDN, see deeper), slowly modulate the delay lengths so nothing rings, run a separate early-reflection section, use different decay per frequency band, and work in true stereo with decorrelated left and right outputs. The two building blocks on this page are still inside all of them.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: prime numbers, matrices and why reverbs ring <span class="lvl">optional</span></summary>
+    <ul>
+      <li><b>Why 29.7, 37.1, 41.1, 43.7 ms?</b> Each comb's teeth sit at multiples of 1/D. If two delays shared a common factor, some teeth would line up and that frequency would ring out, metallic and obvious. Delay lengths in samples are chosen to be mutually prime (no common divisor), so the teeth interleave as evenly as possible and the echo pattern repeats as late as possible.</li>
+      <li><b>Feedback delay networks.</b> Instead of combs in parallel, modern designs feed each delay line's output into <i>all</i> the others through a mixing matrix (a Hadamard or Householder matrix keeps the energy constant). With 8 or 16 lines the echo density grows so quickly that the allpass smear is barely needed, and the decay can be made exactly exponential.</li>
+      <li><b>Modulation.</b> Fixed delays have fixed resonances, so a sustained chord makes any reverb "flutter" at those pitches. Slowly wobbling each delay length by a fraction of a millisecond moves the resonances around faster than the ear can lock onto them. That is the "chorused" smoothness of the classic Lexicon sound.</li>
+      <li><b>Early reflections vs late tail.</b> The first 20–80 ms of a real room are a few distinct echoes from the nearest walls; they tell the ear where the walls are and how big the room is. The tail is a statistical wash that tells the ear how absorbent the room is. Good reverbs model the two separately: a short multi-tap delay for the reflections, an FDN for the tail.</li>
+      <li><b>Convolution vs algorithmic.</b> Convolution gives you an exact copy of one real room for a fixed CPU cost; algorithmic gives you a tunable, sometimes larger-than-life room for much less CPU and with smooth modulation. Scores commonly layer both.</li>
+    </ul>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const impulse = (seconds) => { const x = new Float32Array(Math.round(seconds * SR)); x[0] = 1; return x; };
+  function comb(x, D, g, damp = 0) {
+    const y = new Float32Array(x.length), buf = new Float32Array(D); let pos = 0, lp = 0;
+    for (let n = 0; n < x.length; n++) { const out = buf[pos]; lp += (1 - damp) * (out - lp); buf[pos] = x[n] + g * lp; pos = (pos + 1) % D; y[n] = out; }
+    return y;
+  }
+  function allpass(x, D, g) {
+    const y = new Float32Array(x.length), buf = new Float32Array(D); let pos = 0;
+    for (let n = 0; n < x.length; n++) { const d = buf[pos]; buf[pos] = x[n] + g * d; y[n] = d - g * x[n]; pos = (pos + 1) % D; }
+    return y;
+  }
+  function drawIR(canvas, y, secs, opts = {}) {
+    return DAL.canvas(canvas, { height: opts.height || 170, draw: (ctx, w, h) => {
+      const box = { x: 40, y: 8, w: w - 50, h: h - 30 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
+      const data = opts.get(); const n = Math.min(data.length, Math.round(secs * SR)); const pk = DAL.peak(data) || 1;
+      DAL.drawWave(ctx, data.subarray(0, n), box, { min: -pk, max: pk, color: DAL.color.in(), stems: n < 4000, dots: false, lineWidth: 1 });
+      if (opts.envelope) {
+        const win = Math.max(1, Math.round(0.005 * SR)), nW = Math.ceil(n / win); const dbMin = -80;
+        ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 2; ctx.beginPath();
+        for (let k = 0; k < nW; k++) { let s = 0, c = 0; for (let i = k * win; i < Math.min(n, (k + 1) * win); i++, c++) s += data[i] * data[i]; const db = 20 * Math.log10(Math.sqrt(s / Math.max(1, c)) / pk + 1e-6); const x = box.x + (k + .5) / nW * box.w, yy = box.y + box.h - (Math.max(dbMin, db) - dbMin) / -dbMin * box.h; k ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); } ctx.stroke();
+        const y60 = box.y + box.h - (-60 - dbMin) / -dbMin * box.h; ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(box.x, y60); ctx.lineTo(box.x + box.w, y60); ctx.stroke(); ctx.setLineDash([]);
+        DAL.text(ctx, '0 dB', 4, box.y + 10, { mono: true }); DAL.text(ctx, '−60', 4, y60 + 4, { mono: true, color: DAL.color.err() });
+      }
+      for (let i = 0; i <= 5; i++) DAL.text(ctx, DAL.fmt.ms(secs * 1000 * i / 5), box.x + i / 5 * box.w, h - 6, { align: i === 0 ? 'left' : i === 5 ? 'right' : 'center' });
+      DAL.text(ctx, opts.title || 'impulse response', box.x + box.w - 6, box.y + 14, { align: 'right' });
+    } });
+  }
+  function drawSpec(canvas, get, title) {
+    return DAL.canvas(canvas, { height: 170, draw: (ctx, w, h) => {
+      const box = { x: 8, y: 8, w: w - 16, h: h - 16 };
+      const y = get(); const N = 8192; const padded = new Float64Array(N); padded.set(y.subarray(0, Math.min(N, y.length)));
+      const re = Float64Array.from(padded), im = new Float64Array(N); DAL.fft(re, im);
+      const db = new Float32Array(N / 2); for (let k = 0; k < N / 2; k++) db[k] = 20 * Math.log10(Math.hypot(re[k], im[k]) + 1e-9);
+      DAL.drawSpectrum(ctx, db, box, { sr: SR, dbMin: -30, dbMax: 30, dbStep: 10, color: DAL.color.out(), fill: true, fmin: 50 });
+      DAL.text(ctx, title, box.x + box.w - 6, box.y + 14, { align: 'right' });
+    } });
+  }
+
+  // ---- demo 1: comb ---------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const d1 = DAL.slider(c1, { label: 'delay D', min: 1, max: 60, step: 0.5, value: 20, unit: 'ms', width: 220, onChange: update1 });
+  const g1 = DAL.slider(c1, { label: 'feedback g', min: 0, max: 0.95, step: 0.01, value: 0.7, width: 200, onChange: update1 });
+  let ir1 = null, src1 = null;
+  DAL.sample('claves').then(x => { src1 = x; });
+  const D1 = () => Math.max(1, Math.round(d1.value / 1000 * SR));
+  const getIr1 = () => ir1 || (ir1 = comb(impulse(0.6), D1(), g1.value));
+  const w1a = drawIR('#w1a', null, 0.4, { get: getIr1, title: 'impulse response: one click → echoes every D' });
+  const w1b = drawSpec('#w1b', getIr1, 'spectrum: teeth every 1/D Hz');
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play a click through it', render: () => getIr1() });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play claves through it', primary: false, render: () => src1 && DAL.normalize(comb(src1, D1(), g1.value), 0.8) });
+  function update1() { ir1 = null; document.getElementById('d1txt').textContent = D1() + ' samples'; w1a.redraw(); w1b.redraw(); p1.refresh(); p1b.refresh(); }
+  update1();
+
+  // ---- demo 2: allpass ---------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const d2 = DAL.slider(c2, { label: 'delay D', min: 1, max: 60, step: 0.5, value: 20, unit: 'ms', width: 220, onChange: update2 });
+  const g2 = DAL.slider(c2, { label: 'g', min: 0, max: 0.95, step: 0.01, value: 0.7, width: 200, onChange: update2 });
+  let ir2 = null;
+  const D2 = () => Math.max(1, Math.round(d2.value / 1000 * SR));
+  const getIr2 = () => ir2 || (ir2 = allpass(impulse(0.6), D2(), g2.value));
+  const w2a = drawIR('#w2a', null, 0.4, { get: getIr2, title: 'impulse response: still echoes, note the first negative spike' });
+  const w2b = drawSpec('#w2b', getIr2, 'spectrum: flat, no teeth');
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play a click through it', render: () => getIr2() });
+  const p2b = DAL.player(document.getElementById('p2'), { label: 'Play claves through it', primary: false, render: () => src1 && DAL.normalize(allpass(src1, D2(), g2.value), 0.8) });
+  function update2() { ir2 = null; w2a.redraw(); w2b.redraw(); p2.refresh(); p2b.refresh(); }
+  update2();
+
+  // ---- demo 3: Schroeder ----------------------------------------------------------------
+  const COMBS = [29.7, 37.1, 41.1, 43.7], APS = [[5.0, 0.7], [1.7, 0.7]];
+  function schroeder(x, rt60, damp, preMs, wetMix) {
+    const pre = Math.round(preMs / 1000 * SR);
+    const tail = Math.round(rt60 * SR * 1.1);
+    const n = x.length + pre + tail;
+    const input = new Float32Array(n); input.set(x, pre);
+    let s = new Float32Array(n);
+    COMBS.forEach(ms => { const D = Math.round(ms / 1000 * SR); const g = Math.pow(10, -3 * (D / SR) / rt60); const c = comb(input, D, g, damp); for (let i = 0; i < n; i++) s[i] += c[i] * 0.25; });
+    APS.forEach(([ms, g]) => { s = allpass(s, Math.round(ms / 1000 * SR), g); });
+    const y = new Float32Array(n); const dry = 1 - wetMix;
+    for (let i = 0; i < n; i++) y[i] = dry * (x[i] || 0) + wetMix * s[i];
+    return y;
+  }
+  const c3 = document.getElementById('c3');
+  let src3 = null, srcName = 'claves', out3 = null, ir3 = null;
+  DAL.sampleSelect(c3, { label: 'sound', value: srcName, include: ['claves', 'snare', 'piano_phrase', 'orchestra_phrase', 'violin_A4', 'timpani'], onChange: nm => { srcName = nm; DAL.sample(nm).then(x => { src3 = x; out3 = null; update3(); }); } });
+  const rt = DAL.slider(c3, { label: 'decay time (RT60)', min: 0.3, max: 8, step: 0.1, value: 2.0, unit: 's', width: 200, onChange: update3 });
+  const damp = DAL.slider(c3, { label: 'damping', min: 0, max: 0.9, step: 0.01, value: 0.3, width: 160, onChange: update3 });
+  const pre = DAL.slider(c3, { label: 'pre-delay', min: 0, max: 100, step: 1, value: 20, unit: 'ms', width: 160, onChange: update3 });
+  const mix3 = DAL.slider(c3, { label: 'dry / wet', min: 0, max: 100, step: 1, value: 40, unit: '%', width: 160, onChange: update3 });
+  const getIr3 = () => ir3 || (ir3 = schroeder(impulse(0.05), rt.value, damp.value, pre.value, 1));
+  const render3 = () => { if (!src3) return null; if (!out3) out3 = DAL.normalize(schroeder(src3, rt.value, damp.value, pre.value, mix3.value / 100), 0.9); return out3; };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play through the reverb', render: render3, onPosition: f => { pos3 = f; w4.redraw(); } });
+  const p3b = DAL.player(document.getElementById('p3'), { label: 'Play dry', primary: false, render: () => src3 });
+  let pos3 = -1;
+  const w3 = drawIR('#w3', null, 1, { height: 210, get: getIr3, envelope: true, title: 'impulse response of the whole reverb' });
+  const w4 = DAL.canvas('#w4', { height: 150, draw: (ctx, w, h) => {
+    const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 }); const y = render3(); if (!y) return;
+    const padded = new Float32Array(y.length); padded.set(src3, Math.round(pre.value / 1000 * SR));
+    DAL.drawWave(ctx, padded, box, { color: DAL.color.in() }); DAL.drawWave(ctx, y, box, { color: DAL.color.out() });
+    if (pos3 >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(box.x + pos3 * box.w, box.y); ctx.lineTo(box.x + pos3 * box.w, box.y + box.h); ctx.stroke(); }
+    DAL.text(ctx, 'dry (cyan) and output (amber)', box.x + box.w - 6, box.y + 14, { align: 'right' });
+  } });
+  function update3() {
+    ir3 = null; out3 = null;
+    w3.setDraw((ctx, w, h) => w3Inner(ctx, w, h, Math.min(8, rt.value * 1.2))); w4.redraw(); p3.refresh();
+    const gs = COMBS.map(ms => { const D = Math.round(ms / 1000 * SR); return `${ms} ms (${D} samples) → g = ${Math.pow(10, -3 * (D / SR) / rt.value).toFixed(3)}`; });
+    DAL.readout('#r3', `RT60 = <b>${rt.value.toFixed(1)} s</b>:  ${gs.join('   ')}\n${src3 ? 'output length: ' + (render3().length / SR).toFixed(1) + ' s (input + tail)   6 delay lines, about ' + (6 * 3) + ' operations per sample: cheap' : ''}`);
+  }
+  // the IR canvas uses an x-axis that follows the decay time
+  function w3Inner(ctx, w, h, secs) {
+    const box = { x: 40, y: 8, w: w - 50, h: h - 30 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
+    const data = getIr3(); const n = Math.min(data.length, Math.round(secs * SR)); const pk = DAL.peak(data) || 1;
+    DAL.drawWave(ctx, data.subarray(0, n), box, { min: -pk, max: pk, color: DAL.color.in(), lineWidth: 1 });
+    const win = Math.max(1, Math.round(0.005 * SR)), nW = Math.ceil(n / win); const dbMin = -80;
+    ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 2; ctx.beginPath();
+    for (let k = 0; k < nW; k++) { let s = 0, c = 0; for (let i = k * win; i < Math.min(n, (k + 1) * win); i++, c++) s += data[i] * data[i]; const db = 20 * Math.log10(Math.sqrt(s / Math.max(1, c)) / pk + 1e-6); const x = box.x + (k + .5) / nW * box.w, yy = box.y + box.h - (Math.max(dbMin, db) - dbMin) / -dbMin * box.h; k ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); } ctx.stroke();
+    const y60 = box.y + box.h - (-60 - dbMin) / -dbMin * box.h; ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(box.x, y60); ctx.lineTo(box.x + box.w, y60); ctx.stroke();
+    const xrt = box.x + (pre.value / 1000 + rt.value) / secs * box.w; if (xrt < box.x + box.w) { ctx.beginPath(); ctx.moveTo(xrt, box.y); ctx.lineTo(xrt, box.y + box.h); ctx.stroke(); DAL.text(ctx, 'RT60', xrt + 4, box.y + 14, { color: DAL.color.err() }); }
+    ctx.setLineDash([]);
+    DAL.text(ctx, '0 dB', 4, box.y + 10, { mono: true }); DAL.text(ctx, '−60', 4, y60 + 4, { mono: true, color: DAL.color.err() });
+    for (let i = 0; i <= 5; i++) DAL.text(ctx, (secs * i / 5).toFixed(1) + ' s', box.x + i / 5 * box.w, h - 6, { align: i === 0 ? 'left' : i === 5 ? 'right' : 'center' });
+    DAL.text(ctx, 'impulse response of the whole reverb', box.x + box.w - 6, box.y + 14, { align: 'right' });
+  }
+  w3.setDraw((ctx, w, h) => w3Inner(ctx, w, h, Math.min(8, rt.value * 1.2)));
+  DAL.sample('claves').then(x => { src3 = x; update3(); });
+})();
+</script>
+</body>
+</html>

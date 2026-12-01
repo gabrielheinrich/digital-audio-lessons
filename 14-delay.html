@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delay</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Delay: remembering the past</h1>
+    <p class="lead">A delay plays what came in a moment ago. For the computer that means: keep the last so-many samples in a list, and read from the list instead of from the input. The list is called a <b>circular buffer</b>, because the write position runs around in a ring. Feed some of the output back into the ring and you get repeating echoes.</p>
+  </header>
+
+  <section class="card">
+    <h2>The ring of memory</h2>
+    <p class="muted">A small ring of 32 cells, slowed down so you can watch. Each step, one new sample is written at the <span style="color:var(--in)">write pointer</span>, and the sample at the <span style="color:var(--out)">read pointer</span> is sent to the output. The read pointer trails by the delay length. When a pointer reaches the end, it wraps to the start. No sample is ever moved: only the pointers move.</p>
+    <div class="controls" id="c1"></div>
+    <canvas id="w1" height="300"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="formula">delay in samples = delay in ms × sample rate / 1000 &nbsp;&nbsp;→&nbsp; 250 ms at 48 kHz = 12 000 cells</div>
+    <pre class="code" data-title="pseudo-code">buffer = array of D zeros          <span class="c"># D = delay in samples</span>
+w = 0                              <span class="c"># write position</span>
+for i in 0 .. numSamples:
+    y[i] = buffer[w]               <span class="c"># what was written D samples ago (the cell we are about to overwrite)</span>
+    buffer[w] = x[i] + y[i] · feedback
+    w = (w + 1) mod D              <span class="c"># wrap around the ring</span></pre>
+  </section>
+
+  <section class="card">
+    <h2>The delay effect</h2>
+    <p class="muted">Now at full speed on a real sound. The stems on the small graph are the <b>impulse response</b>: what one single click (a lone sample of 1.0) turns into. Everything the delay does to music is this pattern applied to every sample.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <div class="row">
+      <div class="col"><canvas id="w2" height="200"></canvas><div class="legend"><span><i style="background:var(--in)"></i>dry input</span><span><i style="background:var(--out)"></i>output (dry + echoes)</span></div></div>
+      <div class="col-narrow" style="flex-basis:340px"><canvas id="w3" height="200"></canvas><div class="legend"><span><i style="background:var(--out)"></i>impulse response: one click in, this comes out</span></div></div>
+    </div>
+    <div class="readout" id="r2"></div>
+    <div class="blocks"><div class="blk in">input x</div><span class="arr">→</span><div class="blk">+<small>input + feedback</small></div><span class="arr">→</span><div class="blk hi">ring buffer<small>wait D samples</small></div><span class="arr">→</span><div class="blk">× feedback<small>back to the +</small></div><span class="arr">→</span><div class="blk">× mix<small>blend with dry</small></div><span class="arr">→</span><div class="blk out">output y</div></div>
+    <p class="note real">A plugin delay adds a filter in the feedback path (so each echo gets darker, like tape), smooth changes of the delay time (otherwise you hear clicks when you turn the knob), tempo sync, stereo ping-pong, and modulation. The ring buffer underneath is the same.</p>
+  </section>
+
+  <section class="card">
+    <h2>Tempo sync is just arithmetic</h2>
+    <div class="controls" id="c3"></div>
+    <div class="readout" id="r3"></div>
+    <div class="formula">one beat in ms = 60 000 / bpm &nbsp;&nbsp;→&nbsp; dotted eighth = 0.75 beat, triplet eighth = ⅓ beat</div>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: fractional delays, chorus and flanger <span class="lvl">optional</span></summary>
+    <p>12 000.4 samples of delay does not exist: there is no cell between 12 000 and 12 001. A delay that must be smooth (because it is being modulated) reads <i>between</i> two cells and blends them: <span class="mono">y = 0.6 · buffer[12000] + 0.4 · buffer[12001]</span>. Now the delay time can glide. Wobble a short delay (1–10 ms) slowly and mix it with the dry signal: that is a <b>flanger</b> (the comb notches from the polarity page sweep up and down). Use a longer delay (15–30 ms), several copies and less feedback: that is a <b>chorus</b>. A pitch shifter is a delay whose read pointer runs at a different speed than the write pointer.</p>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: tape delay and ping-pong <span class="lvl">optional</span></summary>
+    <p>Tape echoes lose highs on every pass through the tape head, so the echoes get darker and darker. In the digital version that is a <b>lowpass filter inside the feedback loop</b>: enable "darken each echo" in the effect above and compare. <b>Ping-pong</b> uses two ring buffers, one per channel, and feeds the left one's output into the right one and vice versa, so the echoes alternate sides.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+
+  // ---- 1. ring animation --------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const N = 32;
+  const D = DAL.slider(c1, { label: 'delay length', min: 1, max: 31, step: 1, value: 8, width: 220, unit: 'cells', onChange: () => {} });
+  const speed = DAL.slider(c1, { label: 'speed', min: 1, max: 20, step: 1, value: 4, width: 160, unit: 'steps/s' });
+  let running = true;
+  DAL.button(c1, '⏯ pause / run', () => { running = !running; });
+  const ring = new Float32Array(N); let wp = 0, step = 0, lastT = 0, acc = 0, outVal = 0, inVal = 0;
+  const w1 = DAL.canvas('#w1', { height: 300, draw: (ctx, w, h) => {
+    const cx = w / 2, cy = h / 2 - 6, R = Math.min(w, h) / 2 - 40, rp = (wp - D.value + N) % N;
+    for (let k = 0; k < N; k++) {
+      const a = -Math.PI / 2 + k / N * Math.PI * 2, x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R;
+      const v = ring[k];
+      ctx.fillStyle = k === wp ? DAL.color.in() : k === rp ? DAL.color.out() : '#1f2733';
+      ctx.beginPath(); ctx.arc(x, y, 13, 0, 7); ctx.fill();
+      ctx.strokeStyle = '#3a4458'; ctx.stroke();
+      // value bar inside the cell
+      ctx.fillStyle = (k === wp || k === rp) ? '#111' : (v >= 0 ? DAL.color.in() : DAL.color.err());
+      ctx.fillRect(x - 4, y, 8, -v * 11);
+      DAL.text(ctx, String(k), cx + Math.cos(a) * (R + 22), cy + Math.sin(a) * (R + 22) + 4, { align: 'center', size: 10, mono: true });
+    }
+    // pointer labels
+    const lab = (k, text, color, off) => { const a = -Math.PI / 2 + k / N * Math.PI * 2; DAL.text(ctx, text, cx + Math.cos(a) * (R - 30), cy + Math.sin(a) * (R - 30) + 4 + off, { align: 'center', color, size: 12 }); };
+    lab(wp, 'write ▶', DAL.color.in(), 0); lab(rp, 'read ▶', DAL.color.out(), 0);
+    DAL.text(ctx, `read pointer trails the write pointer by ${D.value} cells`, cx, cy - 8, { align: 'center', size: 13, color: DAL.color.text() });
+    DAL.text(ctx, `= a delay of ${D.value} samples (at 48 kHz: ${(D.value / 48).toFixed(2)} ms; a real delay uses thousands of cells)`, cx, cy + 12, { align: 'center' });
+  } });
+  function tick(t) {
+    if (running) {
+      acc += (t - lastT) / 1000 * speed.value;
+      while (acc >= 1) {
+        acc -= 1; step++;
+        const rp = (wp - D.value + N) % N;
+        outVal = ring[rp];
+        inVal = step % 12 === 0 ? 1 : step % 12 === 3 ? -0.5 : 0; // a sparse test pattern
+        ring[wp] = inVal + outVal * 0.5;
+        wp = (wp + 1) % N;
+        DAL.readout('#r1', `step ${step}:  input x = ${inVal.toFixed(2)}   read cell ${rp} → output y = <b>${outVal.toFixed(2)}</b>   write (x + 0.5·y) into cell ${(wp + N - 1) % N}\n(the input is a sparse pattern: a 1.0 every 12 steps and a −0.5 three steps later, so you can follow single values around the ring)`);
+        w1.redraw();
+      }
+    }
+    lastT = t; requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(t => { lastT = t; tick(t); });
+
+  // ---- 2. the delay effect ---------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  let src = null, srcName = 'drum_loop';
+  DAL.sampleSelect(c2, { label: 'sound', value: srcName, include: ['drum_loop', 'piano_phrase', 'glock_C6', 'marimba_C4', 'claves', 'snare', 'orchestra_phrase'], onChange: n => { srcName = n; load(); } });
+  const dms = DAL.slider(c2, { label: 'delay time', min: 1, max: 1000, step: 1, value: 273, width: 240, fmt: v => v + ' ms = ' + Math.round(v / 1000 * SR).toLocaleString('en') + ' samples', onChange: update2 });
+  const fb = DAL.slider(c2, { label: 'feedback', min: 0, max: 95, step: 1, value: 45, width: 180, unit: '%', onChange: update2 });
+  const mix = DAL.slider(c2, { label: 'mix (wet)', min: 0, max: 100, step: 1, value: 40, width: 160, unit: '%', onChange: update2 });
+  const dark = DAL.toggle(c2, { label: 'darken each echo (lowpass in the feedback, like tape)', value: false, onChange: update2 });
+  function delayProcess(x, dSamples, feedback, wet, lowpass) {
+    const tail = Math.round(2.5 * SR), n = x.length + tail, y = new Float32Array(n);
+    const buf = new Float32Array(Math.max(1, dSamples)); let w = 0, lp = 0;
+    for (let i = 0; i < n; i++) {
+      const xin = i < x.length ? x[i] : 0;
+      let d = buf[w];
+      if (lowpass) { lp += 0.25 * (d - lp); d = lp; }
+      buf[w] = xin + d * feedback;
+      w = (w + 1) % buf.length;
+      y[i] = xin * (1 - wet) + d * wet;
+    }
+    return y;
+  }
+  const render2 = () => src ? delayProcess(src, Math.round(dms.value / 1000 * SR), fb.value / 100, mix.value / 100, dark.value) : null;
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play with delay', loop: true, render: render2 });
+  const p2b = DAL.player(document.getElementById('p2'), { label: 'Play dry', loop: true, render: () => src, primary: false });
+  const w2 = DAL.canvas('#w2', { height: 200, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); if (!src) return; const y = render2(); const pad = new Float32Array(y.length); pad.set(src); DAL.drawWave(ctx, y, box, { color: DAL.color.out() }); DAL.drawWave(ctx, pad, box, { color: DAL.color.in() }); DAL.text(ctx, (y.length / SR).toFixed(1) + ' s', box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  const w3 = DAL.canvas('#w3', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 30 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8, zero: false });
+    const d = dms.value / 1000, f = fb.value / 100, wet = mix.value / 100, T = 3;
+    // impulse response: 1 at t=0 (dry), then wet·f^(k-1) at k·d
+    const taps = []; taps.push([0, 1 - wet]); let g = wet; for (let k = 1; k * d <= T && g > 0.002; k++) { taps.push([k * d, g]); g *= f * (dark.value ? 0.8 : 1); }
+    ctx.strokeStyle = DAL.color.out(); ctx.fillStyle = DAL.color.out(); ctx.lineWidth = 2;
+    taps.forEach(([t, a], i) => { const x = box.x + t / T * box.w, y = box.y + box.h - a * box.h; ctx.beginPath(); ctx.moveTo(x, box.y + box.h); ctx.lineTo(x, y); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); if (i === 0) { ctx.fillStyle = DAL.color.in(); ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill(); ctx.fillStyle = DAL.color.out(); } });
+    for (let i = 0; i <= 3; i++) DAL.text(ctx, i + ' s', box.x + i / 3 * box.w, h - 6, { align: i === 0 ? 'left' : i === 3 ? 'right' : 'center' });
+  } });
+  function update2() {
+    w2.redraw(); w3.redraw(); p2.refresh();
+    const f = fb.value / 100, d = dms.value, n60 = f > 0 ? Math.ceil(Math.log(0.001) / Math.log(f)) : 1;
+    DAL.readout('#r2', `delay ${d} ms = <b>${Math.round(d / 1000 * SR).toLocaleString('en')}</b> cells in the ring (at ${SR / 1000} kHz)   feedback ${fb.value}% → each echo is ${DAL.fmt.db(DAL.db(f || 1e-9))} quieter than the last\nechoes fade below −60 dB after about ${f > 0 ? n60 : 1} repeats = ${f > 0 ? (n60 * d / 1000).toFixed(1) : (d / 1000).toFixed(1)} s${f >= 0.95 ? '  <span class="err">feedback near 100 %: the echoes never die (and above 100 % they would grow until everything clips)</span>' : ''}`);
+  }
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.6); update2(); }); }
+  load();
+
+  // ---- 3. tempo sync -----------------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const bpm = DAL.slider(c3, { label: 'tempo', min: 40, max: 220, step: 1, value: 110, unit: 'bpm', width: 220, onChange: calc });
+  const div = DAL.select(c3, { label: 'note value', value: 0.75, options: [{ value: 2, label: 'half note' }, { value: 1, label: 'quarter' }, { value: 0.75, label: 'dotted eighth' }, { value: 0.5, label: 'eighth' }, { value: 1 / 3, label: 'eighth triplet' }, { value: 0.25, label: 'sixteenth' }], onChange: calc });
+  DAL.button(c3, 'use this in the effect above', () => { const ms = Math.round(60000 / bpm.value * div.value); dms.set(Math.min(1000, ms)); update2(); });
+  function calc() { const beat = 60000 / bpm.value, ms = beat * div.value; DAL.readout('#r3', `60 000 / ${bpm.value} = <b>${beat.toFixed(1)} ms</b> per beat  ×  ${(+div.value).toFixed(3)}  =  <b>${ms.toFixed(1)} ms</b>  =  ${Math.round(ms / 1000 * SR).toLocaleString('en')} samples at ${SR / 1000} kHz`); }
+  calc();
+})();
+</script>
+</body>
+</html>

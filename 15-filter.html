@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simple filters</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Simple filters: averaging neighbours</h1>
+    <p class="lead">A filter changes how loud each frequency is. The surprising part: the simplest filter is just <b>averaging each sample with the ones before it</b>. Averaging smooths out fast wiggles (high frequencies) and leaves slow swings (low frequencies) alone. That is a lowpass filter, and every EQ band on the next page is a slightly cleverer version of the same idea.</p>
+  </header>
+
+  <section class="card">
+    <h2>Moving average: look back N samples</h2>
+    <p class="muted">Each output sample is the mean of the last N input samples. N = 1 does nothing. Raise N and watch the waveform lose its fine detail, and watch the frequency response (how much of each frequency gets through) develop notches. Listen on music and on white noise (noise has every frequency equally, so you hear the filter's shape directly).</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <h3>Sample by sample</h3>
+    <p class="muted">A handful of samples, magnified. Cyan stems are the input samples, amber dots the output. <b>Hover over an amber dot</b> to see which input samples were averaged to make it, and the arithmetic. Pick the square wave to watch a sharp edge turn into a ramp.</p>
+    <div class="controls" id="c0"></div>
+    <canvas id="w0" height="300"></canvas>
+    <div class="readout" id="r0">hover over an output sample</div>
+    <h3>Zoomed out</h3>
+    <canvas id="w1" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>input</span><span><i style="background:var(--out)"></i>output = average of the last N</span></div>
+    <canvas id="w2" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--out)"></i>frequency response of the averager (0 dB = passes untouched)</span><span><i style="background:var(--err)"></i>notches: frequencies with exactly N samples per period average to zero</span></div>
+    <div class="readout" id="r1"></div>
+    <pre class="code" data-title="pseudo-code">for i in 0 .. numSamples:
+    sum = 0
+    for k in 0 .. N−1:
+        sum += x[i − k]        <span class="c"># this sample and the N−1 before it</span>
+    y[i] = sum / N</pre>
+  </section>
+
+  <section class="card">
+    <h2>One-pole lowpass: the lazy follower</h2>
+    <p class="muted">Instead of remembering N inputs, remember only your own last output and move a fraction <b>a</b> of the way towards the new input. Small a: the output drags behind and only slow changes get through. a = 1: the output copies the input exactly. This two-line filter is inside almost every plugin, smoothing knobs, envelopes and tone controls.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w3" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--out)"></i>lowpass response: −6 dB per octave above the cutoff</span><span><i style="background:var(--acc)"></i>highpass = input − lowpass</span></div>
+    <div class="readout" id="r2"></div>
+    <div class="formula">y[i] = y[i−1] + a · (x[i] − y[i−1]) &nbsp;&nbsp;&nbsp; a ≈ 1 − e<sup>−2π · cutoff / sample rate</sup></div>
+    <pre class="code" data-title="pseudo-code">a = 1 − exp(−2π · cutoffHz / sampleRate)
+y = 0
+for i in 0 .. numSamples:
+    y = y + a · (x[i] − y)      <span class="c"># move a fraction a towards the input</span>
+    lowpass[i]  = y
+    highpass[i] = x[i] − y      <span class="c"># whatever the lowpass did not keep</span></pre>
+  </section>
+
+  <section class="card">
+    <h2>Two families: FIR and IIR</h2>
+    <div class="row">
+      <div class="col">
+        <h3>FIR: finite impulse response</h3>
+        <div class="blocks"><div class="blk in">x[i], x[i−1], … x[i−N+1]</div><span class="arr">→</span><div class="blk">weights &amp; sum</div><span class="arr">→</span><div class="blk out">y[i]</div></div>
+        <p>The moving average. Output depends only on past <i>inputs</i>. A click in produces exactly N samples out, then silence: finite. Always stable, can be made to have no phase shift (linear phase), but needs many taps for a steep or low-frequency filter.</p>
+      </div>
+      <div class="col">
+        <h3>IIR: infinite impulse response</h3>
+        <div class="blocks"><div class="blk in">x[i]</div><span class="arr">→</span><div class="blk">+</div><span class="arr">→</span><div class="blk out">y[i]</div><span class="arr">↩</span><div class="blk hi">× (1−a)<small>previous output fed back</small></div></div>
+        <p>The one-pole. Output depends on its own past <i>output</i>. A click in produces an exponentially decaying tail that never quite reaches zero: infinite. Cheap and steep, which is why EQs use it, but it shifts phase and can blow up if the feedback is wrong.</p>
+      </div>
+    </div>
+    <p class="note real">Real EQ bands are IIR filters with two samples of memory on each side (the biquad on the <a href="16-eq.html">next page</a>). Linear-phase EQs and oversampling filters are long FIR filters, computed with the FFT trick from the <a href="20-convolution.html">convolution page</a>.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: why averaging is a lowpass, and the impulse response as a fingerprint <span class="lvl">optional</span></summary>
+    <p>Take a high frequency: the wave goes up and down within a few samples, so any window of N samples contains roughly as many positive as negative values, and their mean is near zero. A low frequency barely changes within N samples, so the mean is the value itself. The averager therefore passes lows and kills highs, and it kills <i>exactly</i> those frequencies whose period fits a whole number of times into N samples (the pink notches).</p>
+    <p>Feed one single sample of 1.0 followed by zeros into any filter and record what comes out: for the averager that is N values of 1/N; for the one-pole it is a, a(1−a), a(1−a)², … This recording, the <b>impulse response</b>, is the filter's complete fingerprint: the output for any input is the input "smeared" with it. That statement is the subject of the convolution page, and it is why a reverb can be captured by recording a single clap in a room.</p>
+    <canvas id="w4" height="150"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>impulse response of the averager (N values of 1/N)</span><span><i style="background:var(--out)"></i>impulse response of the one-pole (decaying)</span></div>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  let src = null, srcName = 'square', noise = DAL.noise(Math.round(SR * 2), 0.5);
+  const square = DAL.square(110, Math.round(SR * 2), SR, 0.5), saw = DAL.saw(110, Math.round(SR * 2), SR, 0.5);
+  const SOUNDS = [{ value: 'square', label: 'square wave 110 Hz (sharp edges)' }, { value: 'saw', label: 'sawtooth 110 Hz' }, { value: 'drum_loop', label: 'drum loop' }, { value: 'orchestra_phrase', label: 'orchestra phrase' }, { value: 'piano_phrase', label: 'piano phrase' }, { value: 'violin_A4', label: 'violin A4' }, { value: 'cymbal', label: 'cymbal' }, { value: 'noise', label: 'white noise' }];
+  function afterLoad() { pos.input.max = src.length - 200; pos.set(srcName === 'square' || srcName === 'saw' ? Math.round(SR / 110 / 2) - 14 : Math.floor(src.length * 0.1)); hoverIdx = -1; update1(); update2(); }
+  function load() { if (srcName === 'noise') { src = noise; afterLoad(); } else if (srcName === 'square') { src = square; afterLoad(); } else if (srcName === 'saw') { src = saw; afterLoad(); } else DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.6); afterLoad(); }); }
+  const avgSpectrum = x => { const N = 4096, acc = new Float32Array(N / 2); let c = 0; for (let o = 2048; o + N < x.length && c < 16; o += 8192, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 16; } return acc; };
+
+  // ---- 1. moving average ----------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  DAL.select(c1, { label: 'sound', value: srcName, options: SOUNDS, onChange: n => { srcName = n; load(); } });
+  const Nwin = DAL.slider(c1, { label: 'N (samples averaged)', min: 1, max: 64, step: 1, value: 8, width: 260, onChange: update1 });
+  function movingAverage(x, N) { const y = new Float32Array(x.length); let sum = 0; for (let i = 0; i < x.length; i++) { sum += x[i]; if (i >= N) sum -= x[i - N]; y[i] = sum / N; } return y; }
+  const render1 = () => src ? movingAverage(src, Nwin.value) : null;
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play averaged', loop: true, render: render1 });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  // ---- sample-by-sample zoom with hover arithmetic ------------------------------------------
+  const c0 = document.getElementById('c0');
+  const shown = DAL.slider(c0, { label: 'samples shown', min: 12, max: 120, step: 1, value: 40, width: 220, onChange: () => { hoverIdx = -1; w0.redraw(); showHover(); } });
+  const pos = DAL.slider(c0, { label: 'position (sample number)', min: 0, max: 100000, step: 1, value: 0, width: 300, fmt: v => v.toLocaleString('en'), onChange: () => { hoverIdx = -1; w0.redraw(); showHover(); } });
+  let hoverIdx = -1, dotPos = [];
+  const w0 = DAL.canvas('#w0', { height: 300, draw: (ctx, w, h) => {
+    const box = { x: 40, y: 12, w: w - 50, h: h - 40 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 1 }); if (!src) return;
+    const N = Nwin.value, n = shown.value, o = Math.max(0, Math.min(src.length - n, pos.value)), y = render1();
+    const range = 1.1 * Math.max(0.05, ...Array.from(src.subarray(o, o + n), Math.abs));
+    const fx = k => box.x + (k + 0.5) / n * box.w, fy = v => box.y + box.h / 2 - v / range * box.h / 2;
+    dotPos = [];
+    // highlight the window that feeds the hovered output sample
+    if (hoverIdx >= 0) { const k0 = hoverIdx - N + 1; ctx.fillStyle = 'rgba(255,179,71,.12)'; ctx.fillRect(fx(Math.max(k0, -0.5)) - box.w / n / 2, box.y, (Math.min(hoverIdx, n - 1) - Math.max(k0, 0) + 1) * box.w / n, box.h); }
+    // input stems
+    for (let k = 0; k < n; k++) {
+      const v = src[o + k], inWin = hoverIdx >= 0 && k <= hoverIdx && k > hoverIdx - N;
+      ctx.strokeStyle = ctx.fillStyle = DAL.color.in(); ctx.globalAlpha = hoverIdx >= 0 && !inWin ? .3 : 1; ctx.lineWidth = inWin ? 2.5 : 1.2;
+      ctx.beginPath(); ctx.moveTo(fx(k), fy(0)); ctx.lineTo(fx(k), fy(v)); ctx.stroke();
+      ctx.beginPath(); ctx.arc(fx(k), fy(v), inWin ? 4.5 : 3, 0, 7); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    // output: connected dots
+    ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 2; ctx.beginPath();
+    for (let k = 0; k < n; k++) { const py = fy(y[o + k]); k ? ctx.lineTo(fx(k), py) : ctx.moveTo(fx(k), py); }
+    ctx.stroke();
+    ctx.fillStyle = DAL.color.out();
+    for (let k = 0; k < n; k++) { const py = fy(y[o + k]); dotPos.push([fx(k), py]); ctx.beginPath(); ctx.arc(fx(k), py, k === hoverIdx ? 7 : 4, 0, 7); ctx.fill(); if (k === hoverIdx) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); } }
+    // dashed line from the hovered output back to the mean level across its window
+    if (hoverIdx >= 0) { const k0 = Math.max(0, hoverIdx - N + 1); ctx.strokeStyle = DAL.color.out(); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(fx(k0) - box.w / n / 2, fy(y[o + hoverIdx])); ctx.lineTo(fx(hoverIdx), fy(y[o + hoverIdx])); ctx.stroke(); ctx.setLineDash([]); DAL.text(ctx, 'mean of these ' + Math.min(N, hoverIdx + 1) + ' → y[' + (o + hoverIdx) + ']', fx(hoverIdx) + 10, fy(y[o + hoverIdx]) - 10, { color: DAL.color.out(), size: 12 }); }
+    DAL.text(ctx, '+' + range.toFixed(2), 4, box.y + 10, { mono: true }); DAL.text(ctx, '−' + range.toFixed(2), 4, box.y + box.h, { mono: true });
+    DAL.text(ctx, 'sample ' + o.toLocaleString('en') + ' … ' + (o + n - 1).toLocaleString('en') + '  (' + DAL.fmt.ms(n / SR * 1000) + ')', box.x + box.w - 6, h - 8, { align: 'right' });
+    DAL.text(ctx, 'N = ' + N + ': each amber dot = mean of the ' + N + ' cyan stems ending at it' + (N > 1 ? '  →  the output trails the input by ' + ((N - 1) / 2) + ' samples' : ''), box.x + 4, h - 8);
+  } });
+  function showHover() {
+    if (!src || hoverIdx < 0) { DAL.readout('#r0', 'hover over an output sample'); return; }
+    const N = Nwin.value, n = shown.value, o = Math.max(0, Math.min(src.length - n, pos.value)), i = o + hoverIdx, y = render1();
+    const terms = []; for (let k = 0; k < N && i - k >= 0; k++) terms.push(src[i - k]);
+    const f = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(3);
+    const names = terms.map((_, k) => k === 0 ? `x[${i}]` : `x[${i}−${k}]`);
+    const cut = terms.length > 10;
+    const show = cut ? [...terms.slice(0, 5).map(f), '…', ...terms.slice(-3).map(f)] : terms.map(f);
+    const showN = cut ? [...names.slice(0, 5), '…', ...names.slice(-3)] : names;
+    const sum = terms.reduce((a, b) => a + b, 0);
+    DAL.readout('#r0', `y[${i}] = (${showN.join(' + ')}) / ${N}\n     = (${show.join(' + ').replace(/\+ −/g, '− ')}) / ${N}\n     = ${f(sum)} / ${N} = <b>${f(y[i])}</b>${N === 1 ? '   (N = 1: the average of one sample is itself)' : ''}`);
+  }
+  document.getElementById('w0').addEventListener('mousemove', e => {
+    if (!dotPos.length) return; const r = e.target.getBoundingClientRect(), mx = e.clientX - r.left;
+    let best = -1, bd = 1e9; dotPos.forEach((p, k) => { const d = Math.abs(p[0] - mx); if (d < bd) { bd = d; best = k; } });
+    if (best !== hoverIdx) { hoverIdx = best; w0.redraw(); showHover(); }
+  });
+  document.getElementById('w0').addEventListener('mouseleave', () => { hoverIdx = -1; w0.redraw(); showHover(); });
+
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); if (!src) return; const o = Math.floor(src.length * 0.1), n = 400, y = render1(); DAL.drawWave(ctx, src.subarray(o, o + n), box, { color: DAL.color.in(), lineWidth: 1.2, min: -1, max: 1 }); DAL.drawWave(ctx, y.subarray(o, o + n), box, { color: DAL.color.out(), lineWidth: 2.2, min: -1, max: 1 }); DAL.text(ctx, n + ' samples (' + DAL.fmt.ms(n / SR * 1000) + ') zoomed in', box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  const w2 = DAL.canvas('#w2', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; const N = Nwin.value;
+    // analytic magnitude response of the N-point average, plotted on the log axis via a fake dB array
+    const bins = 2048, db = new Float32Array(bins); for (let k = 0; k < bins; k++) { const f = k / bins * SR / 2, s = Math.sin(Math.PI * f / SR); db[k] = N === 1 ? 0 : 20 * Math.log10(Math.max(1e-6, Math.abs(s < 1e-9 ? 1 : Math.sin(Math.PI * f * N / SR) / (N * s)))); }
+    DAL.drawSpectrum(ctx, db, box, { dbMin: -60, dbMax: 6, dbStep: 12, color: DAL.color.out(), lineWidth: 2.5, fill: true });
+    const fx = f => box.x + Math.log(f / 20) / Math.log(20000 / 20) * box.w;
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 4]);
+    for (let k = 1; k * SR / N <= 20000 && N > 1; k++) { const f = k * SR / N; if (f < 20) continue; ctx.beginPath(); ctx.moveTo(fx(f), box.y); ctx.lineTo(fx(f), box.y + box.h); ctx.stroke(); }
+    ctx.setLineDash([]);
+  } });
+  function update1() { w0.redraw(); showHover(); w1.redraw(); w2.redraw(); p1.refresh(); const N = Nwin.value; DAL.readout('#r1', N === 1 ? 'N = 1: the average of one sample is the sample. Nothing changes.' : `N = ${N}: each output = (x[i] + x[i−1] + … + x[i−${N - 1}]) / ${N}\nfirst notch at ${SR.toLocaleString('en')} / ${N} = <b>${DAL.fmt.hz(SR / N)}</b> (a wave with exactly ${N} samples per period sums to zero)   −3 dB roughly at ${DAL.fmt.hz(0.443 * SR / N)}`); }
+
+  // ---- 2. one-pole ------------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const toHz = v => 20 * Math.pow(1000, v);
+  const cut = DAL.slider(c2, { label: 'cutoff', min: 0, max: 1, step: 0.001, value: 0.5, width: 260, fmt: v => DAL.fmt.hz(toHz(v)), onChange: update2 });
+  const which = DAL.buttons(c2, { label: 'listen to', value: 'lp', options: [{ value: 'lp', label: 'lowpass' }, { value: 'hp', label: 'highpass (input − lowpass)' }], onChange: update2 });
+  const coefA = () => 1 - Math.exp(-2 * Math.PI * toHz(cut.value) / SR);
+  function onePole(x, a, hp) { const y = new Float32Array(x.length); let s = 0; for (let i = 0; i < x.length; i++) { s += a * (x[i] - s); y[i] = hp ? x[i] - s : s; } return y; }
+  const render2 = () => src ? onePole(src, coefA(), which.value === 'hp') : null;
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play filtered', loop: true, render: render2 });
+  const p2b = DAL.player(document.getElementById('p2'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  const w3 = DAL.canvas('#w3', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; const a = coefA(), bins = 2048;
+    const resp = hp => { const db = new Float32Array(bins); for (let k = 0; k < bins; k++) { const wk = 2 * Math.PI * (k / bins * SR / 2) / SR; const re = 1 - (1 - a) * Math.cos(wk), im = (1 - a) * Math.sin(wk); const mag = a / Math.hypot(re, im); let m = mag; if (hp) { const lre = a * re / (re * re + im * im), lim = -a * im / (re * re + im * im); m = Math.hypot(1 - lre, -lim); } db[k] = 20 * Math.log10(Math.max(1e-6, m)); } return db; };
+    DAL.drawSpectrum(ctx, resp(false), box, { dbMin: -48, dbMax: 6, dbStep: 12, color: DAL.color.out(), lineWidth: which.value === 'lp' ? 3 : 1.2, fill: which.value === 'lp' });
+    DAL.drawSpectrum(ctx, resp(true), box, { dbMin: -48, dbMax: 6, dbStep: 12, color: DAL.color.acc(), lineWidth: which.value === 'hp' ? 3 : 1.2, labels: false, fill: which.value === 'hp' });
+    if (src) DAL.drawSpectrum(ctx, avgSpectrum(render2()).map(v => v + 30), box, { dbMin: -48, dbMax: 6, color: 'rgba(255,255,255,.25)', labels: false, lineWidth: 1 });
+    const f = toHz(cut.value), fx = box.x + Math.log(f / 20) / Math.log(20000 / 20) * box.w; ctx.strokeStyle = '#fff'; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(fx, box.y); ctx.lineTo(fx, box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'faint white: spectrum of the filtered sound', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update2() { w3.redraw(); p2.refresh(); const a = coefA(); DAL.readout('#r2', `cutoff ${DAL.fmt.hz(toHz(cut.value))} → a = <b>${a.toFixed(5)}</b>   (each sample the output moves ${(a * 100).toFixed(2)} % of the way towards the input; it keeps ${((1 - a) * 100).toFixed(2)} % of its old value)\nat the cutoff the lowpass is −3 dB; one octave higher −7 dB, two octaves −13 dB … about −6 dB per octave`); w4.redraw(); }
+  const w4 = DAL.canvas('#w4', { height: 150, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 2, cols: 8, zero: false }); const N = Nwin.value, a = coefA(), L = 80; const ir1 = new Float32Array(L), ir2 = new Float32Array(L); for (let i = 0; i < L; i++) { ir1[i] = i < N ? 1 / N : 0; ir2[i] = a * Math.pow(1 - a, i); } const m = Math.max(1 / N, a); DAL.drawWave(ctx, ir1, box, { min: -0.05 * m, max: m * 1.1, stems: true, dots: true, dotRadius: 2.5, color: DAL.color.in(), centerDots: true }); DAL.drawWave(ctx, ir2, box, { min: -0.05 * m, max: m * 1.1, dots: true, dotRadius: 2.5, color: DAL.color.out(), centerDots: true }); DAL.text(ctx, 'first ' + L + ' samples after a single click of 1.0', box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  load();
+})();
+</script>
+</body>
+</html>

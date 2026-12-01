@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convolution and impulse responses</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Convolution: a room as a list of numbers</h1>
+    <p class="lead">Clap your hands in a concert hall and record what comes back. That recording, the <b>impulse response</b> (IR), is the hall's fingerprint. <b>Convolution</b> plays that fingerprint once for every single sample of your music, scaled by that sample's value, and adds up all the copies. The result is your music, as if it had been played in that hall.</p>
+  </header>
+
+  <section class="card">
+    <h2>The idea with tiny numbers</h2>
+    <p class="muted">An input of 8 samples and a "room" with a 4-sample impulse response: the direct sound, then three echoes, each half as loud. Step through the output one sample at a time. Each output sample is a sum of products: the current input sample times the first IR value, the previous input sample times the second IR value, and so on.</p>
+    <div class="btnrow"><button id="step" class="primary">Step ▸</button><button id="auto">Auto-play steps</button><button id="reset">Reset</button></div>
+    <canvas id="w1" height="360"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="formula">y[n] = x[n]·h[0] + x[n−1]·h[1] + x[n−2]·h[2] + x[n−3]·h[3] &nbsp;&nbsp;&nbsp; (h = the impulse response, x = the input)</div>
+    <pre class="code" data-title="pseudo-code">for n in 0 .. len(x) + len(h) − 1:
+    sum = 0
+    for k in 0 .. len(h):
+        if 0 ≤ n − k &lt; len(x):
+            sum += x[n − k] · h[k]      <span class="c"># older input samples meet later parts of the IR</span>
+    y[n] = sum</pre>
+    <p class="muted small">The same picture read the other way round: every input sample launches its own scaled copy of the IR, and the copies pile up. Both descriptions are the same arithmetic.</p>
+  </section>
+
+  <section class="card">
+    <h2>Real impulse responses</h2>
+    <p class="muted">These four IRs are generated here on the page (a real IR plugin loads recordings of real rooms, which look just like this). Pick a room and a sound. The amber curve over the IR is its loudness in dB; a hall "decays" by about 60 dB over its reverb time.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>impulse response (what the room does to one click)</span><span><i style="background:var(--out)"></i>its level in dB</span></div>
+    <canvas id="w3" height="170"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>dry input</span><span><i style="background:var(--out)"></i>output = input ∗ impulse response</span></div>
+    <div class="readout" id="r2"></div>
+    <p class="note real">A convolution reverb plugin does exactly this, with recorded IRs of real halls, studios, plates and springs. It adds pre-delay, a stretchable IR (changes the apparent room size), EQ on the IR, an envelope to shorten the tail, stereo or surround IRs with one IR per input/output pair, and a lot of engineering so that it works without latency (see deeper).</p>
+  </section>
+
+  <section class="card">
+    <h2>Where an IR comes from</h2>
+    <div class="blocks"><div class="blk in">test signal<small>starter pistol, balloon, or a sine sweep</small></div><span class="arr">→</span><div class="blk hi">the real room<small>reflects, absorbs, resonates</small></div><span class="arr">→</span><div class="blk">microphone recording</div><span class="arr">→</span><div class="blk">remove the test signal<small>(deconvolution)</small></div><span class="arr">→</span><div class="blk out">impulse response<small>a WAV file, 1–10 s</small></div></div>
+    <p>A sine sweep is used instead of a real click because it puts far more energy into the room without overloading anything; the sweep is mathematically removed afterwards, leaving what the room alone contributed. The same procedure captures a guitar cabinet, a vintage EQ, a telephone line or a tape machine, as long as the device is <i>linear</i>: twice the input gives twice the output. Distortion, compression and anything that depends on level cannot be captured in an IR.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: why this is expensive, and how plugins get around it <span class="lvl">optional</span></summary>
+    <p><b>The cost.</b> Every output sample needs one multiplication per IR sample. A 3-second hall at 48 kHz is 144 000 samples long, so each second of audio needs 48 000 × 144 000 ≈ <b>7 billion</b> multiplications per channel. The naive loop above would not run in real time even on a fast machine.</p>
+    <p><b>The trick.</b> In the frequency domain (see the <a href="19-fft.html">FFT page</a>) convolution becomes plain multiplication: transform a block of input and the IR, multiply the spectra, transform back. This is thousands of times cheaper, and it is how this page does it too. The catch is that an FFT needs a whole block before it can start, which means latency as long as the block.</p>
+    <p><b>Partitioned convolution.</b> Real plugins cut the IR into pieces: the first few milliseconds are convolved directly (no latency), the next piece with small FFT blocks, later pieces with ever larger blocks. The early part answers immediately, the tail is cheap. That is why a convolution reverb can be both zero-latency and affordable.</p>
+    <p><b>Convolution vs algorithmic.</b> Convolution reproduces a specific real room exactly, but the room is frozen: you cannot change its size, its diffusion or its modulation except by crude tricks on the IR. An <a href="21-reverb.html">algorithmic reverb</a> builds a room from delays and filters, which is cheaper, tweakable and can sound bigger than life, but never quite like a specific real place. Film scores usually use both: convolution for "this stage", algorithmic for "a sense of space".</p>
+    <p><b>Also convolution:</b> guitar cabinet simulations (a 20 ms IR of a speaker), EQ matching (an IR that turns one microphone's response into another's), and every linear-phase EQ (a designed IR instead of a measured one).</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  // ---- helpers -------------------------------------------------------------------
+  function nextPow2(n) { let p = 1; while (p < n) p <<= 1; return p; }
+  /** FFT convolution of two Float32Arrays, returns length x.length + h.length - 1 */
+  function fftConvolve(x, h) {
+    const L = x.length + h.length - 1, N = nextPow2(L);
+    const xr = new Float64Array(N), xi = new Float64Array(N), hr = new Float64Array(N), hi = new Float64Array(N);
+    xr.set(x); hr.set(h);
+    DAL.fft(xr, xi); DAL.fft(hr, hi);
+    for (let k = 0; k < N; k++) { const a = xr[k] * hr[k] - xi[k] * hi[k], b = xr[k] * hi[k] + xi[k] * hr[k]; xr[k] = a; xi[k] = b; }
+    DAL.ifft(xr, xi);
+    const y = new Float32Array(L); for (let i = 0; i < L; i++) y[i] = xr[i];
+    return y;
+  }
+
+  // ---- demo 1: tiny numbers -------------------------------------------------------
+  const X = [0.8, 0.4, -0.5, 0.9, 0.2, -0.7, 0.3, 0.0], H = [1.0, 0.5, 0.25, 0.125];
+  const OUTLEN = X.length + H.length - 1;
+  let n = -1, timer = null;
+  const yFull = []; for (let i = 0; i < OUTLEN; i++) { let s = 0; for (let k = 0; k < H.length; k++) if (i - k >= 0 && i - k < X.length) s += X[i - k] * H[k]; yFull.push(s); }
+  function stems(ctx, vals, box, color, opts = {}) {
+    const N = opts.slots || vals.length, rng = opts.range || 1;
+    const y0 = box.y + box.h / 2;
+    ctx.save(); ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2;
+    ctx.strokeStyle = DAL.color.grid(); ctx.beginPath(); ctx.moveTo(box.x, y0 + .5); ctx.lineTo(box.x + box.w, y0 + .5); ctx.stroke();
+    for (let i = 0; i < vals.length; i++) {
+      if (vals[i] == null) continue;
+      const x = box.x + (i + 0.5) / N * box.w, y = y0 - vals[i] / rng * box.h / 2;
+      const hl = opts.hl && opts.hl.includes(i), dim = opts.dim && !hl;
+      ctx.globalAlpha = dim ? 0.3 : 1;
+      ctx.strokeStyle = hl ? '#fff' : color; ctx.fillStyle = hl ? '#fff' : color;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, hl ? 5 : 4, 0, 7); ctx.fill();
+      if (opts.labels !== false) DAL.text(ctx, vals[i].toFixed(opts.digits == null ? 2 : opts.digits), x, (vals[i] >= 0 ? y - 8 : y + 14), { align: 'center', mono: true, size: 10, color: hl ? '#fff' : DAL.color.muted() });
+    }
+    ctx.restore();
+  }
+  const w1 = DAL.canvas('#w1', { height: 360, draw: (ctx, w, h) => {
+    const rowH = (h - 20) / 3, left = 150, bw = w - left - 20;
+    const slots = OUTLEN;
+    const r1 = { x: left, y: 10, w: bw, h: rowH - 10 }, r2 = { x: left, y: 10 + rowH, w: bw, h: rowH - 10 }, r3 = { x: left, y: 10 + 2 * rowH, w: bw, h: rowH - 10 };
+    DAL.text(ctx, 'input x', 10, r1.y + r1.h / 2, { size: 13, color: DAL.color.in() }); DAL.text(ctx, '8 samples', 10, r1.y + r1.h / 2 + 15, { size: 11 });
+    DAL.text(ctx, 'products', 10, r2.y + r2.h / 2, { size: 13, color: DAL.color.out() }); DAL.text(ctx, 'x[n−k] · h[k]', 10, r2.y + r2.h / 2 + 15, { size: 11, mono: true });
+    DAL.text(ctx, 'output y', 10, r3.y + r3.h / 2, { size: 13, color: DAL.color.out() }); DAL.text(ctx, '8 + 4 − 1 = 11 samples', 10, r3.y + r3.h / 2 + 15, { size: 11 });
+    const used = []; for (let k = 0; k < H.length; k++) if (n - k >= 0 && n - k < X.length) used.push(n - k);
+    stems(ctx, X, r1, DAL.color.in(), { slots, hl: n >= 0 ? used : null, dim: n >= 0 });
+    const prods = new Array(slots).fill(null);
+    if (n >= 0) for (let k = 0; k < H.length; k++) if (n - k >= 0 && n - k < X.length) prods[n - k] = X[n - k] * H[k];
+    stems(ctx, prods, r2, DAL.color.out(), { slots, digits: 3 });
+    if (n >= 0) for (let k = 0; k < H.length; k++) if (n - k >= 0 && n - k < X.length) DAL.text(ctx, '×h[' + k + ']=' + H[k], r2.x + (n - k + 0.5) / slots * r2.w, r2.y + r2.h - 2, { align: 'center', size: 9, mono: true, color: DAL.color.muted() });
+    const outs = new Array(slots).fill(null); for (let i = 0; i <= n; i++) outs[i] = yFull[i];
+    stems(ctx, outs, r3, DAL.color.out(), { slots, hl: n >= 0 ? [n] : null, range: 1.3 });
+    // IR as a small inset at the right of row 2? draw IR next to the title instead
+    const ir = { x: 10, y: r2.y + 2, w: 120, h: 34 }; stems(ctx, H, ir, DAL.color.acc(), { labels: false }); DAL.text(ctx, 'h = ' + H.join(', '), 10, r2.y + 48, { size: 9, mono: true, color: DAL.color.acc() });
+    // column index labels
+    for (let i = 0; i < slots; i++) DAL.text(ctx, 'n=' + i, r3.x + (i + 0.5) / slots * r3.w, h - 4, { align: 'center', size: 10, mono: true });
+    if (n >= 0) { ctx.strokeStyle = 'rgba(255,255,255,.25)'; const cx = r3.x + (n + 0.5) / slots * r3.w; ctx.beginPath(); ctx.moveTo(cx, r1.y); ctx.lineTo(cx, r3.y + r3.h); ctx.stroke(); }
+  } });
+  function readout1() {
+    if (n < 0) { DAL.readout('#r1', 'press Step to compute y[0]'); return; }
+    const terms = []; for (let k = 0; k < H.length; k++) if (n - k >= 0 && n - k < X.length) terms.push(`x[${n - k}]·h[${k}]`);
+    const nums = []; for (let k = 0; k < H.length; k++) if (n - k >= 0 && n - k < X.length) nums.push(`${X[n - k]}·${H[k]}`);
+    DAL.readout('#r1', `y[${n}] = ${terms.join(' + ')}\n     = ${nums.join(' + ')}\n     = <b>${yFull[n].toFixed(4)}</b>${n >= X.length ? '   <span class="muted">(the input is over, the echoes continue: the tail)</span>' : ''}`);
+  }
+  const step = () => { n = n + 1 >= OUTLEN ? -1 : n + 1; w1.redraw(); readout1(); };
+  document.getElementById('step').onclick = step;
+  document.getElementById('reset').onclick = () => { n = -1; w1.redraw(); readout1(); };
+  document.getElementById('auto').onclick = function () { if (timer) { clearInterval(timer); timer = null; this.textContent = 'Auto-play steps'; return; } this.textContent = 'Stop'; timer = setInterval(() => { step(); if (n === OUTLEN - 1) { clearInterval(timer); timer = null; document.getElementById('auto').textContent = 'Auto-play steps'; } }, 900); };
+  readout1();
+
+  // ---- demo 2: real IRs -----------------------------------------------------------------
+  const SR = DAL.sr();
+  function decayNoise(seconds, rt60, opts = {}) {
+    const n = Math.round(seconds * SR), y = new Float32Array(n);
+    const k = Math.log(1000) / (rt60 * SR); // 60 dB decay
+    for (let i = 0; i < n; i++) { const t = i / SR; const build = opts.build ? Math.min(1, t / opts.build) : 1; y[i] = (Math.random() * 2 - 1) * Math.exp(-k * i) * build; }
+    return y;
+  }
+  function makeIR(name) {
+    let ir;
+    if (name === 'room') {
+      ir = decayNoise(0.45, 0.35, { build: 0.01 }); for (let i = 0; i < ir.length; i++) ir[i] *= 0.25;
+      [[0, 1], [7, 0.6], [11, 0.5], [17, 0.4], [23, 0.35], [31, 0.25], [41, 0.2]].forEach(([ms, g]) => { ir[Math.round(ms / 1000 * SR)] += g * (Math.random() < .5 ? 1 : -1); });
+      ir = DAL.biquadProcess(DAL.biquad('lowpass', 7000, 0.7, 0, SR), ir);
+    } else if (name === 'hall') {
+      ir = decayNoise(3.0, 2.5, { build: 0.08 });
+      const pre = Math.round(0.02 * SR); const shifted = new Float32Array(ir.length + pre); shifted.set(ir, pre); shifted[0] = 0.6; ir = shifted;
+      ir = DAL.biquadProcess(DAL.biquad('lowpass', 3000, 0.6, 0, SR), ir);
+      ir = DAL.biquadProcess(DAL.biquad('highpass', 60, 0.7, 0, SR), ir);
+    } else if (name === 'plate') {
+      ir = decayNoise(2.0, 1.8, { build: 0.004 }); ir[0] = 0.5;
+      ir = DAL.biquadProcess(DAL.biquad('highshelf', 2500, 0.7, 6, SR), ir);
+      ir = DAL.biquadProcess(DAL.biquad('highpass', 200, 0.7, 0, SR), ir);
+    } else { // cabinet
+      ir = new Float32Array(Math.round(0.02 * SR)); ir[0] = 1;
+      ir = DAL.biquadProcess(DAL.biquad('lowpass', 4200, 1.3, 0, SR), ir);
+      ir = DAL.biquadProcess(DAL.biquad('highpass', 90, 0.8, 0, SR), ir);
+      ir = DAL.biquadProcess(DAL.biquad('peak', 2500, 2, 5, SR), ir);
+      ir = DAL.biquadProcess(DAL.biquad('peak', 180, 1.5, 3, SR), ir);
+    }
+    // normalise the IR so the wet signal has roughly the input's loudness
+    let e = 0; for (let i = 0; i < ir.length; i++) e += ir[i] * ir[i];
+    const g = 1 / Math.sqrt(Math.max(e, 1e-9)); for (let i = 0; i < ir.length; i++) ir[i] *= g;
+    return ir;
+  }
+  const c2 = document.getElementById('c2');
+  let irName = 'hall', ir = makeIR(irName), src = null, srcName = 'claves', wet = null;
+  DAL.buttons(c2, { label: 'room', value: 'hall', options: [{ value: 'room', label: 'small room (0.4 s)' }, { value: 'hall', label: 'concert hall (2.5 s)' }, { value: 'plate', label: 'plate (1.8 s)' }, { value: 'cab', label: 'guitar cabinet (20 ms)' }], onChange: v => { irName = v; ir = makeIR(v); wet = null; update2(); } });
+  DAL.sampleSelect(c2, { label: 'sound', value: srcName, include: ['claves', 'snare', 'piano_phrase', 'orchestra_phrase', 'violin_A4', 'timpani'], onChange: n => { srcName = n; load2(); } });
+  const mix = DAL.slider(c2, { label: 'dry / wet', min: 0, max: 100, step: 1, value: 50, unit: '%', width: 180, onChange: update2 });
+  function load2() { DAL.sample(srcName).then(x => { src = x; wet = null; update2(); }); }
+  function computeWet() { if (!src) return null; if (!wet) { const t0 = performance.now(); wet = fftConvolve(src, ir); wet.ms = performance.now() - t0; } return wet; }
+  const render2 = () => {
+    const w = computeWet(); if (!w) return null;
+    const m = mix.value / 100, y = new Float32Array(w.length); const pk = DAL.peak(src) || 1; const wp = DAL.peak(w) || 1; const g = pk / wp;
+    for (let i = 0; i < y.length; i++) y[i] = (1 - m) * (src[i] || 0) + m * w[i] * g;
+    return y;
+  };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play', render: render2, onPosition: f => { pos2 = f; w3.redraw(); } });
+  let pos2 = -1;
+  const w2 = DAL.canvas('#w2', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 46, y: 8, w: w - 56, h: h - 30 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
+    const pk = DAL.peak(ir) || 1; DAL.drawWave(ctx, ir, box, { min: -pk, max: pk, color: DAL.color.in() });
+    // dB envelope: RMS in 5 ms windows
+    const win = Math.max(1, Math.round(0.005 * SR)), nW = Math.ceil(ir.length / win), env = new Float32Array(nW);
+    for (let k = 0; k < nW; k++) { let s = 0, c = 0; for (let i = k * win; i < Math.min(ir.length, (k + 1) * win); i++, c++) s += ir[i] * ir[i]; env[k] = 20 * Math.log10(Math.sqrt(s / Math.max(1, c)) / pk + 1e-6); }
+    const dbMin = -80; ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 2; ctx.beginPath();
+    for (let k = 0; k < nW; k++) { const x = box.x + (k + .5) / nW * box.w, y = box.y + box.h - (Math.max(dbMin, env[k]) - dbMin) / -dbMin * box.h; k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke();
+    DAL.text(ctx, '0 dB', 4, box.y + 10, { mono: true }); DAL.text(ctx, '−40', 4, box.y + box.h / 2 + 4, { mono: true }); DAL.text(ctx, '−80', 4, box.y + box.h, { mono: true });
+    const secs = ir.length / SR; for (let i = 0; i <= 5; i++) DAL.text(ctx, DAL.fmt.ms(secs * 1000 * i / 5), box.x + i / 5 * box.w, h - 6, { align: i === 0 ? 'left' : i === 5 ? 'right' : 'center' });
+  } });
+  const w3 = DAL.canvas('#w3', { height: 170, draw: (ctx, w, h) => {
+    const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 }); if (!src) return;
+    const y = render2(); if (!y) return;
+    const padded = new Float32Array(y.length); padded.set(src);
+    DAL.drawWave(ctx, padded, box, { color: DAL.color.in() });
+    DAL.drawWave(ctx, y, box, { color: DAL.color.out() });
+    if (pos2 >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(box.x + pos2 * box.w, box.y); ctx.lineTo(box.x + pos2 * box.w, box.y + box.h); ctx.stroke(); }
+  } });
+  function update2() {
+    w2.redraw(); w3.redraw(); p2.refresh();
+    if (!src) return; const wv = computeWet();
+    DAL.readout('#r2', `IR: <b>${ir.length.toLocaleString('en')}</b> samples (${(ir.length / SR).toFixed(2)} s)   input: ${src.length.toLocaleString('en')} samples   output: ${wv.length.toLocaleString('en')} samples (input + tail)\nnaive cost: ${src.length.toLocaleString('en')} × ${ir.length.toLocaleString('en')} = <span class="err">${(src.length * ir.length / 1e9).toFixed(1)} billion</span> multiplications   via FFT: computed in <span class="ok">${wv.ms.toFixed(0)} ms</span>`);
+  }
+  load2();
+})();
+</script>
+</body>
+</html>

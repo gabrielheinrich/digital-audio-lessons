@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIDI messages</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>MIDI: instructions, not sound</h1>
+    <p class="lead">Audio is a list of measurements, tens of thousands per second. MIDI is a list of <b>events</b>: "key 60 went down with velocity 100 on channel 1". A note is two or three bytes. A whole symphony as MIDI fits in the space of one second of audio. Play the keyboard and watch the bytes.</p>
+  </header>
+
+  <section class="card">
+    <h2>Play and watch the bytes</h2>
+    <div class="btnrow"><button id="midi-btn">Connect a hardware MIDI keyboard (Web MIDI)</button><span class="muted small" id="midi-status">or click the keys below (higher on the key = softer)</span></div>
+    <div id="kbd" style="margin:10px 0"></div>
+    <table id="log"><tr><th>bytes (hex)</th><th>status byte (binary)</th><th>data bytes</th><th>meaning</th></tr></table>
+  </section>
+
+  <section class="card">
+    <h2>Anatomy of a message</h2>
+    <p class="muted">The first byte is the <b>status</b>: it starts with a 1, the next three bits say what kind of message, the last four bits say which of the 16 channels. The following <b>data</b> bytes start with a 0, which leaves 7 bits: values 0 to 127. That is why velocities, controllers and note numbers all stop at 127.</p>
+    <div class="controls" id="c2"></div>
+    <div id="bits2" class="bits-sm" style="margin:12px 0"></div>
+    <div class="readout" id="r2"></div>
+    <div class="btnrow" id="p2"></div>
+    <div class="formula">status = 1 <span class="muted">type</span>ttt <span class="muted">channel</span>cccc &nbsp;&nbsp;&nbsp; data = 0 ddddddd &nbsp;(0 … 127)</div>
+  </section>
+
+  <section class="card">
+    <h2>Note number → frequency</h2>
+    <p class="muted">A MIDI note is just a number; the instrument decides what pitch it is. The convention is equal temperament with A4 = note 69 = 440 Hz. Twelve notes per octave, one octave doubles the frequency.</p>
+    <div class="controls" id="c3"></div>
+    <div class="readout" id="r3"></div>
+    <div class="formula">frequency = 440 · 2<sup>(note − 69) / 12</sup></div>
+  </section>
+
+  <section class="card">
+    <h2>Messages you will meet every day</h2>
+    <table>
+      <tr><th>Message</th><th>Status (hex)</th><th>Data 1</th><th>Data 2</th></tr>
+      <tr><td>Note On</td><td class="mono">9n</td><td>note 0–127</td><td>velocity 1–127 (0 = note off)</td></tr>
+      <tr><td>Note Off</td><td class="mono">8n</td><td>note</td><td>release velocity (mostly ignored)</td></tr>
+      <tr><td>Control Change</td><td class="mono">Bn</td><td>controller number</td><td>value 0–127</td></tr>
+      <tr><td>Program Change</td><td class="mono">Cn</td><td>program 0–127</td><td>—</td></tr>
+      <tr><td>Pitch Bend</td><td class="mono">En</td><td>low 7 bits</td><td>high 7 bits (together 14 bits: 0–16383, center 8192)</td></tr>
+      <tr><td>Channel Aftertouch</td><td class="mono">Dn</td><td>pressure</td><td>—</td></tr>
+    </table>
+    <p class="small muted">n = channel 0–15, shown as 1–16 in software. Controllers that matter for orchestral libraries: CC1 modulation (dynamics in most libraries), CC11 expression, CC7 volume, CC64 sustain pedal, CC10 pan, CC2 breath. Keyswitches are ordinary notes outside the playable range.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: timing, speed, MIDI 2.0 and MPE <span class="lvl">optional</span></summary>
+    <ul>
+      <li><b>MIDI is slow.</b> The original cable carries 31 250 bits per second: one 3-byte message takes about one millisecond. A ten-note chord is therefore <i>spread over 10 ms</i> on a DIN cable. Over USB and inside the DAW this limit is gone, but the message format is the same.</li>
+      <li><b>Running status</b>: if several messages share the same status byte, the cable may omit it. A MIDI monitor then shows only pairs of data bytes.</li>
+      <li><b>Timing inside the DAW</b>: the DAW does not deliver MIDI "when it happens" but attaches a sample-accurate time stamp to each event inside the audio block (see <a href="09-buffers.html">buffers</a>). A plugin receives "note on at sample 137 of this block".</li>
+      <li><b>MIDI 2.0</b> keeps the ideas but widens the numbers: 16-bit velocity, 32-bit controllers, per-note pitch bend and controllers, and messages flow in both directions so devices can describe themselves.</li>
+      <li><b>MPE</b> (MIDI Polyphonic Expression) is a trick inside MIDI 1.0: each note gets its own channel, so pitch bend and pressure can be per note. Expressive controllers (Roli, Linnstrument, Osmose) use it.</li>
+      <li><b>MIDI is not sound.</b> A MIDI file of a symphony is a few hundred kilobytes; the audio rendering is hundreds of megabytes. Send someone a MIDI file and they need the same instruments to hear the same thing.</li>
+    </ul>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const TYPES = { 8: 'Note Off', 9: 'Note On', 10: 'Poly Aftertouch', 11: 'Control Change', 12: 'Program Change', 13: 'Channel Aftertouch', 14: 'Pitch Bend' };
+  const CC = { 1: 'modulation', 2: 'breath', 7: 'volume', 10: 'pan', 11: 'expression', 64: 'sustain pedal', 71: 'resonance', 74: 'brightness', 123: 'all notes off' };
+  function describe(b) {
+    const type = b[0] >> 4, ch = (b[0] & 15) + 1, d1 = b[1], d2 = b[2];
+    const name = TYPES[type] || 'system';
+    if (type === 9 && d2 === 0) return `Note Off (Note On with velocity 0) · ${DAL.noteName(d1)} · channel ${ch}`;
+    if (type === 9 || type === 8) return `${name} · note ${d1} = ${DAL.noteName(d1)} · velocity ${d2} · channel ${ch}`;
+    if (type === 11) return `${name} · CC ${d1}${CC[d1] ? ' (' + CC[d1] + ')' : ''} · value ${d2} · channel ${ch}`;
+    if (type === 12) return `${name} · program ${d1} · channel ${ch}`;
+    if (type === 14) return `${name} · ${(d2 << 7) | d1} of 16383 (center 8192) · channel ${ch}`;
+    if (type === 13) return `${name} · pressure ${d1} · channel ${ch}`;
+    return `${name} · ${b.join(' ')}`;
+  }
+  const colorBin = v => { const s = DAL.fmt.bin(v, 8); return v >= 128 ? `<span style="color:var(--err)">${s[0]}</span><span style="color:var(--acc)">${s.slice(1, 4)}</span> <span style="color:var(--ok)">${s.slice(4)}</span>` : `<span style="color:var(--err)">${s[0]}</span><span style="color:var(--in)">${s.slice(1)}</span>`; };
+  const log = document.getElementById('log');
+  function logMsg(b, src) {
+    if (b.length < 2 || b[0] < 0x80 || b[0] >= 0xF0) return;
+    const tr = DAL.h('tr', {}, `<td class="mono"><span class="hex"><span class="h3">${DAL.fmt.hex(b[0])}</span> ${b.slice(1).map(x => `<span class="h0">${DAL.fmt.hex(x)}</span>`).join(' ')}</span></td><td class="mono">${colorBin(b[0])}</td><td class="mono">${b.slice(1).map(colorBin).join('&nbsp; ')}</td><td>${describe(b)} <span class="muted small">${src}</span></td>`);
+    log.insertBefore(tr, log.rows[1] || null);
+    while (log.rows.length > 9) log.deleteRow(log.rows.length - 1);
+  }
+  const held = {};
+  const kb = DAL.keyboard('#kbd', { low: 48, high: 72, onDown: (m, v) => { logMsg([0x90, m, v], 'on-screen'); held[m] = DAL.synthNote(m, { velocity: v }); }, onUp: m => { logMsg([0x80, m, 64], 'on-screen'); held[m] && held[m](); delete held[m]; } });
+  document.getElementById('midi-btn').onclick = async () => {
+    try {
+      const acc = await DAL.webmidi((bytes, name) => {
+        logMsg(bytes, name);
+        const t = bytes[0] >> 4;
+        if (t === 9 && bytes[2] > 0) { kb.light(bytes[1], true); held[bytes[1]] = DAL.synthNote(bytes[1], { velocity: bytes[2] }); }
+        if (t === 8 || (t === 9 && bytes[2] === 0)) { kb.light(bytes[1], false); held[bytes[1]] && held[bytes[1]](); delete held[bytes[1]]; }
+      });
+      const names = Array.from(acc.inputs.values()).map(i => i.name);
+      document.getElementById('midi-status').textContent = names.length ? 'listening to: ' + names.join(', ') : 'no MIDI inputs found (plug one in, it will appear automatically)';
+    } catch (e) { document.getElementById('midi-status').textContent = e.message; }
+  };
+
+  // ---- message builder ----------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const type = DAL.select(c2, { label: 'message type', value: 9, options: Object.entries(TYPES).map(([v, l]) => ({ value: v, label: l })), onChange: build });
+  const chan = DAL.slider(c2, { label: 'channel', min: 1, max: 16, step: 1, value: 1, width: 150, onChange: build });
+  const d1 = DAL.slider(c2, { label: 'data 1', min: 0, max: 127, step: 1, value: 60, width: 200, onChange: build });
+  const d2 = DAL.slider(c2, { label: 'data 2', min: 0, max: 127, step: 1, value: 100, width: 200, onChange: build });
+  const sendBtn = DAL.button(document.getElementById('p2'), '▶ Send this message to the built-in synth', () => { const b = bytes(); logMsg(b, 'builder'); const t = b[0] >> 4; if (t === 9 && b[2] > 0) { const stop = DAL.synthNote(b[1], { velocity: b[2] }); setTimeout(stop, 600); } }, 'primary');
+  function bytes() { const t = +type.value; const b = [(t << 4) | (chan.value - 1), d1.value]; if (t !== 12 && t !== 13) b.push(d2.value); return b; }
+  function build() {
+    const t = +type.value, b = bytes();
+    d1.setLabel(t === 9 || t === 8 || t === 10 ? 'data 1: note' : t === 11 ? 'data 1: controller' : t === 12 ? 'data 1: program' : t === 14 ? 'data 1: bend low 7 bits' : 'data 1: pressure');
+    d2.setLabel(t === 9 || t === 8 ? 'data 2: velocity' : t === 11 ? 'data 2: value' : t === 14 ? 'data 2: bend high 7 bits' : t === 10 ? 'data 2: pressure' : 'data 2 (unused)');
+    d2.el.style.opacity = (t === 12 || t === 13) ? .3 : 1;
+    const host = document.getElementById('bits2'); host.innerHTML = '';
+    b.forEach((v, i) => {
+      const grp = DAL.h('div', { class: 'bytegroup' }); const s = DAL.fmt.bin(v, 8);
+      for (let k = 0; k < 8; k++) {
+        let color = i === 0 ? (k === 0 ? DAL.color.err() : k < 4 ? DAL.color.acc() : DAL.color.ok()) : (k === 0 ? DAL.color.err() : DAL.color.in());
+        let lab = i === 0 ? (k === 0 ? 'status' : k === 1 ? 'type' : k === 4 ? 'channel' : '') : (k === 0 ? 'data' : k === 1 ? 'value' : '');
+        grp.appendChild(DAL.h('div', { class: 'bit' + (s[k] === '1' ? ' on' : '') }, `<span class="b" style="${s[k] === '1' ? 'background:' + color + ';color:#111' : 'color:' + color}">${s[k]}</span><span class="w">${lab}</span>`));
+      }
+      host.appendChild(grp);
+    });
+    DAL.readout('#r2', `bytes: <b>${b.map(x => DAL.fmt.hex(x)).join(' ')}</b>  (decimal ${b.join(' ')})\n${describe(b)}${t === 14 ? `\npitch bend = data2 × 128 + data1 = ${d2.value} × 128 + ${d1.value} = <b>${(d2.value << 7) | d1.value}</b>  (${(((d2.value << 7) | d1.value) - 8192) >= 0 ? '+' : ''}${((d2.value << 7) | d1.value) - 8192} from center)` : ''}`);
+  }
+  build();
+
+  // ---- note to frequency ---------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const note = DAL.slider(c3, { label: 'MIDI note number', min: 0, max: 127, step: 1, value: 69, width: 320, onChange: showNote });
+  DAL.button(c3, '▶ hear it', () => { const s = DAL.synthNote(note.value); setTimeout(s, 700); });
+  function showNote() { const n = note.value, f = DAL.midiToHz(n); DAL.readout('#r3', `note <b>${n}</b> = <b>${DAL.noteName(n)}</b>   440 × 2<sup>(${n} − 69)/12</sup> = 440 × 2<sup>${((n - 69) / 12).toFixed(3)}</sup> = <b>${f.toFixed(2)} Hz</b>${n === 60 ? '   (middle C)' : n === 69 ? '   (concert A)' : ''}`); }
+  showNote();
+})();
+</script>
+</body>
+</html>

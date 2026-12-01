@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bits and bytes</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Bits and bytes</h1>
+    <p class="lead">A computer stores everything, including your audio, as numbers. And it stores every number as a row of switches that are either off or on: <b>bits</b>. Eight bits make a <b>byte</b>. Click the switches below and watch the number they spell.</p>
+  </header>
+
+  <section class="card">
+    <h2>Click the bits</h2>
+    <div class="controls" id="c1"></div>
+    <div id="bits1" style="margin:14px 0"></div>
+    <div class="readout" id="r1"></div>
+    <p class="muted">Each bit is worth twice the one to its right: 1, 2, 4, 8, 16, … The value is the sum of the bits that are on. With <span id="nbits-txt">8</span> bits you can spell <span class="mono" id="ncomb-txt">256</span> different numbers.</p>
+    <div class="btnrow"><button id="count">Count up (animate)</button><button id="rand">Random</button><button id="zero">All off</button><button id="max">All on</button></div>
+  </section>
+
+  <section class="card">
+    <h2>Negative numbers: the sign bit</h2>
+    <p>Audio swings above and below zero, so audio samples need negative numbers. The usual trick (<b>two's complement</b>) makes the leftmost bit count <i>negative</i>. Switch the mode above to <b>signed</b>: the leftmost bit now subtracts 128 (or 32768) instead of adding it. Everything else stays the same. That is why a 16-bit sample runs from <span class="mono">−32768</span> to <span class="mono">+32767</span>: one more negative value than positive.</p>
+    <div class="formula">signed value = −(leftmost bit × 2<sup>n−1</sup>) + (all other bits as usual)</div>
+  </section>
+
+  <section class="card">
+    <h2>How big is audio?</h2>
+    <table>
+      <tr><th>Unit</th><th>Size</th><th>Audio example</th></tr>
+      <tr><td class="mono">bit</td><td>one switch</td><td>one of the 16 switches in a CD sample</td></tr>
+      <tr><td class="mono">byte</td><td>8 bits</td><td>one 8-bit sample (old samplers, 1980s games), one MIDI byte</td></tr>
+      <tr><td class="mono">2 bytes</td><td>16 bits</td><td>one CD-quality sample, numbers −32768 … 32767</td></tr>
+      <tr><td class="mono">3 bytes</td><td>24 bits</td><td>one studio recording sample, −8.4 million … 8.4 million</td></tr>
+      <tr><td class="mono">4 bytes</td><td>32 bits</td><td>one float sample inside the DAW</td></tr>
+      <tr><td class="mono">kB</td><td>1 000 bytes</td><td>a 3-byte MIDI note message ×333</td></tr>
+      <tr><td class="mono">MB</td><td>1 000 000 bytes</td><td>≈ 6 seconds of stereo CD audio (176 400 bytes per second)</td></tr>
+      <tr><td class="mono">GB</td><td>1 000 000 000 bytes</td><td>≈ 1 hour of 24-bit / 48 kHz stereo (1.04 GB)</td></tr>
+    </table>
+    <p class="muted" style="margin-top:10px">We will do the exact size arithmetic on the <a href="07-memory.html">audio in memory</a> page.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: hexadecimal, the shorthand you see in file viewers and MIDI monitors <span class="lvl">optional</span></summary>
+    <p>Writing 16 or 24 bits as ones and zeros is tedious, so programmers group bits in fours. Four bits have 16 combinations, written as the digits 0–9 and the letters A–F. One byte is therefore exactly two hex digits: <span class="mono">1111 1111</span> = <span class="mono">FF</span> = 255. When a MIDI monitor shows <span class="mono">90 3C 64</span> it is showing three bytes in hex. The playground above shows the hex form of your number too.</p>
+    <table>
+      <tr><th>binary</th><th>hex</th><th>decimal</th><th>binary</th><th>hex</th><th>decimal</th></tr>
+      <tr><td class="mono">0000</td><td class="mono">0</td><td class="mono">0</td><td class="mono">1000</td><td class="mono">8</td><td class="mono">8</td></tr>
+      <tr><td class="mono">0001</td><td class="mono">1</td><td class="mono">1</td><td class="mono">1001</td><td class="mono">9</td><td class="mono">9</td></tr>
+      <tr><td class="mono">0010</td><td class="mono">2</td><td class="mono">2</td><td class="mono">1010</td><td class="mono">A</td><td class="mono">10</td></tr>
+      <tr><td class="mono">0011</td><td class="mono">3</td><td class="mono">3</td><td class="mono">1011</td><td class="mono">B</td><td class="mono">11</td></tr>
+      <tr><td class="mono">0100</td><td class="mono">4</td><td class="mono">4</td><td class="mono">1100</td><td class="mono">C</td><td class="mono">12</td></tr>
+      <tr><td class="mono">0101</td><td class="mono">5</td><td class="mono">5</td><td class="mono">1101</td><td class="mono">D</td><td class="mono">13</td></tr>
+      <tr><td class="mono">0110</td><td class="mono">6</td><td class="mono">6</td><td class="mono">1110</td><td class="mono">E</td><td class="mono">14</td></tr>
+      <tr><td class="mono">0111</td><td class="mono">7</td><td class="mono">7</td><td class="mono">1111</td><td class="mono">F</td><td class="mono">15</td></tr>
+    </table>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: why powers of two are everywhere in audio <span class="lvl">optional</span></summary>
+    <p>Buffer sizes (64, 128, 256, 512, 1024), FFT sizes (2048, 4096), number of levels (65 536 for 16 bits): they are all powers of two because every extra bit doubles the count. Doubling the number of levels adds one bit and, as we will see on the <a href="05-bitdepth.html">bit depth</a> page, about 6 dB of dynamic range.</p>
+    <div class="formula">n bits → 2<sup>n</sup> values &nbsp;&nbsp; 8 → 256, 16 → 65 536, 24 → 16 777 216, 32 → 4 294 967 296</div>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const c1 = document.getElementById('c1');
+  let nbits = 8, signed = false, value = 0b01001011;
+  const width = DAL.buttons(c1, { label: 'bits', value: 8, options: [{ value: 8, label: '8 (one byte)' }, { value: 16, label: '16 (two bytes)' }], onChange: v => { nbits = +v; value &= (2 ** nbits - 1); build(); } });
+  const mode = DAL.buttons(c1, { label: 'mode', value: 'unsigned', options: [{ value: 'unsigned', label: 'unsigned (0 and up)' }, { value: 'signed', label: 'signed (two\'s complement)' }], onChange: v => { signed = v === 'signed'; build(); } });
+
+  const host = document.getElementById('bits1');
+  function build() {
+    host.innerHTML = '';
+    const bytes = nbits / 8;
+    for (let b = 0; b < bytes; b++) {
+      const grp = DAL.h('div', { class: 'bytegroup' });
+      for (let i = 0; i < 8; i++) {
+        const bit = nbits - 1 - (b * 8 + i);
+        const on = (value >> bit) & 1;
+        const e = DAL.h('div', { class: 'bit' + (on ? ' on' : '') + (signed && bit === nbits - 1 ? ' sign' : '') }, `<span class="b">${on}</span><span class="w">${signed && bit === nbits - 1 ? '−' : ''}${2 ** bit}</span>`);
+        e.onclick = () => { value ^= (1 << bit); build(); };
+        grp.appendChild(e);
+      }
+      host.appendChild(grp);
+    }
+    const maxv = 2 ** nbits;
+    let v = value;
+    if (signed && (value >> (nbits - 1)) & 1) v = value - maxv;
+    const terms = [];
+    for (let bit = nbits - 1; bit >= 0; bit--) if ((value >> bit) & 1) terms.push((signed && bit === nbits - 1 ? '−' : '') + 2 ** bit);
+    DAL.readout('#r1', `binary  <span class="in">${DAL.fmt.bin(value, nbits).replace(/(.{4})/g, '$1 ').trim()}</span>\nhex     <span class="in">${DAL.fmt.hex(value, nbits / 4)}</span>\nsum     ${terms.length ? terms.join(' + ').replace(/\+ −/g, '− ') : '0'}\nvalue   <b>${v}</b>   (range ${signed ? -(maxv / 2) + ' … ' + (maxv / 2 - 1) : '0 … ' + (maxv - 1)})${nbits === 16 ? '\nas audio: a 16-bit sample of ' + v + ' means ' + (v / 32768).toFixed(5) + ' of full scale' : ''}`);
+    document.getElementById('nbits-txt').textContent = nbits; document.getElementById('ncomb-txt').textContent = maxv.toLocaleString('en');
+  }
+  build();
+  let timer = null;
+  document.getElementById('count').onclick = function () {
+    if (timer) { clearInterval(timer); timer = null; this.textContent = 'Count up (animate)'; return; }
+    this.textContent = 'Stop counting';
+    timer = setInterval(() => { value = (value + 1) & (2 ** nbits - 1); build(); }, 180);
+  };
+  document.getElementById('rand').onclick = () => { value = Math.floor(Math.random() * 2 ** nbits); build(); };
+  document.getElementById('zero').onclick = () => { value = 0; build(); };
+  document.getElementById('max').onclick = () => { value = 2 ** nbits - 1; build(); };
+})();
+</script>
+</body>
+</html>

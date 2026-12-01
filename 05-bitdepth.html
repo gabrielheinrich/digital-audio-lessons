@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quantization (bit depth)</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Quantization: how fine is the ruler?</h1>
+    <p class="lead">Sampling decides <i>when</i> we measure. <b>Bit depth</b> decides how finely we can write down <i>each</i> measurement. 16 bits give 65 536 possible values between the most negative and the most positive swing; every real voltage gets rounded to the nearest one. The rounding error is tiny, but it is there in every sample, and it sounds like noise.</p>
+  </header>
+
+  <section class="card">
+    <h2>Rounding every sample</h2>
+    <p class="muted">Lower the bit depth and watch the amber staircase drift away from the cyan wave. The pink trace is the difference: the quantization error. At 16 bits it is 90 dB down, far below the noise of any room. At 8 bits you hear it. Turn the level down to hear why quiet passages suffer most.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="230"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original</span><span><i style="background:var(--out)"></i>quantized (what is stored)</span><span><i style="background:var(--err)"></i>error = stored − original (magnified below)</span></div>
+    <canvas id="w2" height="110"></canvas>
+    <canvas id="w3" height="190"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="formula">dynamic range ≈ 6 dB per bit &nbsp;→&nbsp; 16 bit ≈ 96 dB, 24 bit ≈ 144 dB &nbsp;&nbsp;(each extra bit halves the step and halves the error)</div>
+  </section>
+
+  <section class="card">
+    <h2>Which bit depth for what</h2>
+    <table>
+      <tr><th>Bits</th><th>Values</th><th>Theoretical range</th><th>Used for</th></tr>
+      <tr><td class="mono">8</td><td class="mono">256</td><td class="mono">48 dB</td><td>1980s samplers and game consoles. Audibly grainy. The "lo-fi" sound.</td></tr>
+      <tr><td class="mono">16</td><td class="mono">65 536</td><td class="mono">96 dB</td><td>CD, most delivery formats, streaming. Enough for listening: more than a quiet room to a loud concert.</td></tr>
+      <tr><td class="mono">24</td><td class="mono">16.7 million</td><td class="mono">144 dB</td><td>Recording and stems. Lets you record with lots of headroom (peaks at −18 dBFS) and still have a noise floor below the microphone's own noise. Real converters reach about 120 dB of that.</td></tr>
+      <tr><td class="mono">32 float</td><td class="mono">—</td><td class="mono">≈ 1 500 dB</td><td>Inside the DAW and for bounces between DAWs. Cannot clip in practice. Some field recorders use it so you never have to set gain.</td></tr>
+    </table>
+    <p class="note">Human hearing covers about 120 dB from the quietest sound to pain. 16 bits already cover most of that, and no listening room is quiet enough to use it all. The value of 24 bits is in <b>recording and processing</b>, not in listening.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: dither, or why adding noise makes things better <span class="lvl">optional</span></summary>
+    <p>Without dither, the rounding error depends on the signal: for a quiet sine it repeats every period and becomes extra harmonics, a buzzy distortion that follows the music. Switch dither on above (keep the bit depth low) and look at the spectrum: a tiny random wobble added before rounding turns the correlated error into a smooth, constant hiss, which the ear tolerates far better, and lets you hear tones that are smaller than one step. Every time you export a 16-bit file from a 24-bit or float session, the DAW should dither. <b>Noise shaping</b> goes one step further and pushes that hiss up to frequencies where the ear is least sensitive.</p>
+    <pre class="code" data-title="pseudo-code">step = 1 / 2^(bits − 1)                       <span class="c"># 16 bit: 1/32768</span>
+for each sample x:
+    if dither: x += (random() − random()) · step   <span class="c"># triangular noise, ±1 step</span>
+    stored = round(x / step) · step            <span class="c"># snap to the nearest level</span></pre>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: what "24-bit converter" really means <span class="lvl">optional</span></summary>
+    <p>The analog electronics in front of the converter (resistors, op-amps, the microphone itself) produce thermal noise around −120 dBFS. So a 24-bit converter stores 24 bits, but only about 20 of them carry signal; the last few are the electronics' own noise. That is fine: 120 dB is still more than enough. It is also why there is no "32-bit integer converter" market: the extra bits would only measure noise more precisely. The 32-bit float recorders mentioned above use two converters at different gains and stitch the results together.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const OUT = 48000;
+  const c1 = document.getElementById('c1');
+  let src = null, srcName = 'sine';
+  const SOUNDS = [{ value: 'sine', label: 'sine 220 Hz' }, { value: 'piano_phrase', label: 'piano phrase' }, { value: 'orchestra_phrase', label: 'orchestra phrase' }, { value: 'violin_A4', label: 'violin A4' }, { value: 'flute_A4', label: 'flute A4' }];
+  DAL.select(c1, { label: 'sound', value: srcName, options: SOUNDS, onChange: n => { srcName = n; load(); } });
+  const bits = DAL.slider(c1, { label: 'bit depth', min: 1, max: 16, step: 1, value: 4, width: 240, unit: 'bits', onChange: update });
+  const level = DAL.slider(c1, { label: 'level', min: -60, max: 0, step: 1, value: -6, width: 200, fmt: v => DAL.fmt.db(v), onChange: update });
+  const dither = DAL.toggle(c1, { label: 'dither (add tiny noise before rounding)', value: false, onChange: update });
+  const zoom = DAL.slider(c1, { label: 'zoom (ms shown)', min: 2, max: 40, step: 1, value: 10, unit: 'ms', onChange: () => { w1.redraw(); w2.redraw(); } });
+
+  function load() {
+    if (srcName === 'sine') { src = DAL.sine(220, OUT * 2, OUT, 0.9); update(); }
+    else DAL.sample(srcName).then(x => { src = DAL.normalize(DAL.sincResample(x, DAL.sr(), OUT), 0.9); update(); });
+  }
+  const scaled = () => { const g = DAL.fromDb(level.value); return src.map(v => v * g); };
+  function quantize(x, b, dith) {
+    const step = 1 / 2 ** (b - 1), y = new Float32Array(x.length), e = new Float32Array(x.length);
+    const lo = -1, hi = 1 - step;
+    for (let i = 0; i < x.length; i++) {
+      let v = x[i]; if (dith) v += (Math.random() - Math.random()) * step;
+      let q = Math.round(v / step) * step; q = Math.max(lo, Math.min(hi, q));
+      y[i] = q; e[i] = q - x[i];
+    }
+    return { y, e, step };
+  }
+  let cur = null;
+  function compute() { if (!src) return null; const x = scaled(); const q = quantize(x, bits.value, dither.value); cur = { x, ...q }; return cur; }
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play quantized', loop: true, sr: OUT, render: () => (cur || compute()).y });
+  const p2 = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, sr: OUT, render: () => (cur || compute()).x, primary: false });
+  const p3 = DAL.player(document.getElementById('p1'), { label: 'Play the error only', loop: true, sr: OUT, render: () => (cur || compute()).e, primary: false });
+  const OFF = 0.3; // start of the display window in seconds (skip the attack)
+  const win = () => { const n = Math.round(zoom.value / 1000 * OUT), o = Math.round(OFF * OUT); return { n, o }; };
+  const w1 = DAL.canvas('#w1', { height: 230, draw: (ctx, w, h) => {
+    const box = { x: 44, y: 8, w: w - 54, h: h - 16 }; if (!cur) return;
+    DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
+    const { n, o } = win(); const g = DAL.fromDb(level.value); const range = Math.min(1, Math.max(g * 1.15, 4 * cur.step));
+    if (bits.value <= 6) { ctx.strokeStyle = 'rgba(255,179,71,.25)'; for (let v = -1; v <= 1; v += cur.step) { if (Math.abs(v) > range) continue; const y = box.y + box.h / 2 - v / range * box.h / 2; ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.w, y); ctx.stroke(); } }
+    DAL.drawWave(ctx, cur.x.subarray(o, o + n), box, { min: -range, max: range, color: DAL.color.in(), lineWidth: 1.5 });
+    DAL.drawWave(ctx, cur.y.subarray(o, o + n), box, { min: -range, max: range, color: DAL.color.out(), lineWidth: 2, step: true });
+    DAL.text(ctx, '+' + range.toFixed(3), 4, box.y + 12, { mono: true }); DAL.text(ctx, '−' + range.toFixed(3), 4, box.y + box.h - 2, { mono: true });
+  } });
+  const w2 = DAL.canvas('#w2', { height: 110, draw: (ctx, w, h) => {
+    const box = { x: 44, y: 6, w: w - 54, h: h - 12 }; if (!cur) return;
+    DAL.drawGrid(ctx, box, { rows: 2, cols: 10 });
+    const { n, o } = win(); const r = cur.step * 0.75;
+    DAL.drawWave(ctx, cur.e.subarray(o, o + n), box, { min: -r, max: r, color: DAL.color.err(), lineWidth: 1.5 });
+    DAL.text(ctx, 'error ±' + r.toExponential(1), 4, box.y + 12, { mono: true, color: DAL.color.err() });
+  } });
+  const w3 = DAL.canvas('#w3', { height: 190, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!cur) return;
+    const N = 8192; const avg = x => { const acc = new Float32Array(N / 2); let c = 0; for (let o = Math.round(OFF * OUT); o + N < x.length && c < 8; o += N, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 8; } return acc; };
+    DAL.drawSpectrum(ctx, avg(cur.x), box, { sr: OUT, dbMin: -140, dbMax: 0, color: DAL.color.in(), dbStep: 20 });
+    DAL.drawSpectrum(ctx, avg(cur.y), box, { sr: OUT, dbMin: -140, dbMax: 0, color: DAL.color.out(), labels: false });
+    DAL.text(ctx, 'spectrum: original vs stored. The amber floor is the quantization noise.', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update() {
+    if (!src) return; compute();
+    w1.redraw(); w2.redraw(); w3.redraw(); p1.refresh(); p2.refresh(); p3.refresh();
+    const b = bits.value, levels = 2 ** b, snr = 6.02 * b + 1.76;
+    const sig = DAL.rms(cur.x), err = DAL.rms(cur.e);
+    DAL.readout('#r1', `${b} bits → <b>${levels.toLocaleString('en')}</b> levels, step = 1/${(levels / 2).toLocaleString('en')} = ${cur.step.toExponential(2)}   theoretical range ≈ <b>${snr.toFixed(0)} dB</b>\nthis signal: level ${DAL.fmt.db(DAL.db(sig))} RMS, error ${DAL.fmt.db(DAL.db(err))} RMS → signal is <b>${(DAL.db(sig) - DAL.db(err)).toFixed(1)} dB</b> above the error${dither.value ? '  (dither on: error is now noise, not distortion)' : ''}`);
+  }
+  load();
+})();
+</script>
+</body>
+</html>

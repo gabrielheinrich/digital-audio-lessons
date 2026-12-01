@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buffer size and latency</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Buffer size, latency and dropouts</h1>
+    <p class="lead">The sound card does not ask the DAW for one sample at a time. It asks for a <b>block</b> of them, say 256, and it asks again every 256 samples. Between two requests the DAW must compute the next block, with every instrument and every plugin. If it is not ready in time, the card has nothing to play: a click, a dropout. That deadline is the whole story of the buffer size setting.</p>
+  </header>
+
+  <section class="card">
+    <h2>The deadline, block after block</h2>
+    <p class="muted">Each column is one request from the sound card. The grey bar is the time available (buffer ÷ sample rate). The colored bar is how long the DAW took to compute the block. If it overshoots, the block is lost. Add plugin load, make it "spiky", and shrink the buffer: watch the dropouts appear, and hear them in the loop.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="220"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="legend"><span><i style="background:#3a4458"></i>time available per block</span><span><i style="background:var(--in)"></i>time the DAW needed</span><span><i style="background:var(--err)"></i>missed the deadline → dropout</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Why not always use a tiny buffer?</h2>
+    <div class="row">
+      <div class="col">
+        <h3>Small buffer (32–128)</h3>
+        <p>Low latency: what you play on the keyboard comes out of the speakers almost immediately. But the deadline is tight: with 64 samples at 48 kHz the DAW has 1.3 ms per block, including the time the operating system takes to wake it up. Any hiccup is a click.</p>
+      </div>
+      <div class="col">
+        <h3>Large buffer (512–2048)</h3>
+        <p>The DAW has 10–40 ms to compute each block, so short hiccups are absorbed. But everything you play arrives late: 1024 samples at 48 kHz is 21 ms in, 21 ms out, which feels like playing from the back of the hall.</p>
+      </div>
+    </div>
+    <p class="note"><b>Practice:</b> record and play at 64–128, mix at 512–1024. The DAW can also help: many DAWs process already-recorded tracks far ahead of time and reserve the tight deadline for live input only. Dropouts at a buffer size that used to be fine usually mean one new plugin or instrument is too heavy for the <i>single core</i> it runs on, which is the subject of the <a href="10-threads.html">next page</a>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Latency arithmetic</h2>
+    <table>
+      <tr><th>Buffer</th><th>at 44.1 kHz</th><th>at 48 kHz</th><th>at 96 kHz</th><th>Feels like</th></tr>
+      <tr><td class="mono">32</td><td class="mono">0.7 ms</td><td class="mono">0.7 ms</td><td class="mono">0.3 ms</td><td>only on fast machines with few plugins</td></tr>
+      <tr><td class="mono">64</td><td class="mono">1.5 ms</td><td class="mono">1.3 ms</td><td class="mono">0.7 ms</td><td>playing an instrument: fine</td></tr>
+      <tr><td class="mono">128</td><td class="mono">2.9 ms</td><td class="mono">2.7 ms</td><td class="mono">1.3 ms</td><td>fine (1 m of air ≈ 3 ms)</td></tr>
+      <tr><td class="mono">256</td><td class="mono">5.8 ms</td><td class="mono">5.3 ms</td><td class="mono">2.7 ms</td><td>noticeable for drummers</td></tr>
+      <tr><td class="mono">512</td><td class="mono">11.6 ms</td><td class="mono">10.7 ms</td><td class="mono">5.3 ms</td><td>playing keys feels soft</td></tr>
+      <tr><td class="mono">1024</td><td class="mono">23 ms</td><td class="mono">21 ms</td><td class="mono">10.7 ms</td><td>mixing only</td></tr>
+    </table>
+    <p class="small muted">These are per direction. Round trip (record a live instrument and monitor it through the DAW) ≈ 2 × buffer + the converters (about 0.5–1 ms each) + whatever safety buffer the driver adds. A higher sample rate halves the latency of the same buffer size, at the cost of twice the work.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: what happens in one callback <span class="lvl">optional</span></summary>
+    <pre class="code" data-title="the audio callback, simplified">audioCallback(inputBlock, outputBlock, numSamples):      <span class="c"># called by the driver every numSamples / sampleRate seconds</span>
+    for track in tracks:
+        trackBuffer = readFromDiskCache(track) or renderInstrument(track, midiEventsInThisBlock)
+        for plugin in track.plugins:
+            plugin.process(trackBuffer, numSamples)
+        mixBus += trackBuffer × track.fader
+    outputBlock = masterPlugins(mixBus)
+    <span class="c"># must return before the next callback. Nothing in here may wait: no disk, no network, no memory allocation, no locks.</span></pre>
+    <p>The driver's "safety buffer" setting on some interfaces is exactly that: an extra block of slack. Core Audio on macOS and ASIO on Windows exist to call this function with as little jitter as possible and with real-time priority; that is also why the generic Windows driver is worse at small buffers.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const c1 = document.getElementById('c1');
+  const buf = DAL.buttons(c1, { label: 'buffer size', value: 256, options: [32, 64, 128, 256, 512, 1024, 2048].map(v => ({ value: v, label: String(v) })), onChange: update });
+  const sr = DAL.buttons(c1, { label: 'sample rate', value: 48000, options: [{ value: 44100, label: '44.1k' }, { value: 48000, label: '48k' }, { value: 96000, label: '96k' }], onChange: update });
+  const load = DAL.slider(c1, { label: 'plugin load (average, ms per block)', min: 0, max: 20, step: 0.1, value: 2, width: 240, fmt: v => v.toFixed(1) + ' ms', onChange: update });
+  const spiky = DAL.slider(c1, { label: 'spikes (random extra ms, e.g. a heavy reverb or the OS)', min: 0, max: 20, step: 0.1, value: 3, width: 260, fmt: v => v.toFixed(1) + ' ms', onChange: update });
+  const wake = 0.4; // ms the OS needs to wake the audio thread
+  let loop = null;
+  DAL.sample('drum_loop').then(x => { loop = x; update(); });
+  // simulate: per block, time used = wake + load + spike (exponential-ish random)
+  let sim = { used: [], avail: 0, drop: 0 };
+  function simulate(nBlocks) {
+    const avail = buf.value / sr.value * 1000, used = new Float32Array(nBlocks); let drop = 0;
+    for (let i = 0; i < nBlocks; i++) { let t = wake + load.value * (0.85 + 0.3 * Math.random()); if (Math.random() < 0.12) t += spiky.value * Math.random() * 1.5; used[i] = t; if (t > avail) drop++; }
+    return { used, avail, drop };
+  }
+  const render = () => {
+    if (!loop) return null;
+    const ratio = sr.value / DAL.sr(); // simulate at the chosen rate: just scale block length in loop samples
+    const blockLen = Math.round(buf.value / ratio), nBlocks = Math.ceil(loop.length / blockLen);
+    const s = simulate(nBlocks); sim = s;
+    const y = Float32Array.from(loop);
+    for (let b = 0; b < nBlocks; b++) if (s.used[b] > s.avail) y.fill(0, b * blockLen, Math.min(y.length, (b + 1) * blockLen));
+    w1.redraw(); readout();
+    return y;
+  };
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play the drum loop through this setup', loop: true, render, onPosition: f => { pos = f; w1.redraw(); } });
+  let pos = -1;
+  const w1 = DAL.canvas('#w1', { height: 220, draw: (ctx, w, h) => {
+    const box = { x: 44, y: 10, w: w - 54, h: h - 34 };
+    const n = Math.min(sim.used.length, 120); if (!n) return;
+    const maxMs = Math.max(sim.avail * 1.3, 4, ...Array.from(sim.used.subarray(0, n)).map(v => v * 1.05));
+    const fy = ms => box.y + box.h - ms / maxMs * box.h, bw = box.w / n;
+    ctx.fillStyle = '#3a4458'; ctx.fillRect(box.x, fy(sim.avail), box.w, box.y + box.h - fy(sim.avail));
+    for (let i = 0; i < n; i++) { const u = sim.used[i]; ctx.fillStyle = u > sim.avail ? DAL.color.err() : DAL.color.in(); ctx.fillRect(box.x + i * bw + 0.5, fy(u), Math.max(1, bw - 1), box.y + box.h - fy(u)); }
+    ctx.strokeStyle = '#fff'; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(box.x, fy(sim.avail)); ctx.lineTo(box.x + box.w, fy(sim.avail)); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'deadline ' + sim.avail.toFixed(2) + ' ms', box.x + 6, fy(sim.avail) - 5, { color: '#fff' });
+    DAL.text(ctx, maxMs.toFixed(0) + ' ms', 4, box.y + 10, { mono: true }); DAL.text(ctx, '0', 4, box.y + box.h, { mono: true });
+    DAL.text(ctx, `first ${n} blocks of the loop →`, box.x + box.w, h - 6, { align: 'right' });
+    if (pos >= 0) { const x = box.x + pos * sim.used.length / n * box.w; if (x <= box.x + box.w) { ctx.strokeStyle = DAL.color.out(); ctx.beginPath(); ctx.moveTo(x, box.y); ctx.lineTo(x, box.y + box.h); ctx.stroke(); } }
+  } });
+  function readout() {
+    const ms = buf.value / sr.value * 1000;
+    DAL.readout('#r1', `${buf.value} samples at ${(sr.value / 1000)} kHz → a block every <b>${ms.toFixed(2)} ms</b> → that is the time the DAW has to compute it\nlatency: ${ms.toFixed(1)} ms in + ${ms.toFixed(1)} ms out + ≈ 1.5 ms converters ≈ <b>${(2 * ms + 1.5).toFixed(1)} ms round trip</b>\nthis run: <span class="${sim.drop ? 'err' : 'ok'}">${sim.drop} of ${sim.used.length} blocks missed the deadline</span>${sim.drop ? ' → audible clicks' : ' → clean'}`);
+  }
+  function update() { render(); p1.refresh(); }
+})();
+</script>
+</body>
+</html>

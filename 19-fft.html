@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FFT and spectrum</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>FFT: from a list of samples to a list of frequencies</h1>
+    <p class="lead">Every spectrum display, every analyzer, every "spectral" plugin runs the same trick. Take a short window of samples, say 1024 of them, and ask: <b>which sine waves, added together, would produce exactly these numbers?</b> The answer is a list of 512 amplitudes and phases, one per frequency. That answer is the spectrum, and the Fast Fourier Transform is the quick way to compute it.</p>
+  </header>
+
+  <section class="card">
+    <h2>A window of sound is a sum of sines</h2>
+    <p class="muted">1024 samples of the violin (about 21 ms). Below, the FFT's answer: how much of each frequency is in there. Drag the slider to rebuild the window from only the strongest few sines (amber) and watch it approach the original (cyan). With all 512 the match is perfect: nothing is lost, the FFT is just another way of writing the same numbers.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="200"></canvas>
+    <canvas id="s1" height="200"></canvas>
+    <div class="readout" id="r1"></div>
+    <div class="formula">N samples in &nbsp;→&nbsp; N/2 frequencies out, spaced by sampleRate / N &nbsp;&nbsp;(1024 samples at 48 kHz → one value every 46.9 Hz)</div>
+    <pre class="code" data-title="pseudo-code (the slow version, N² work)">for k in 0 .. N/2:                          <span class="c"># for every frequency k · sampleRate / N</span>
+    re = im = 0
+    for n in 0 .. N:                        <span class="c"># correlate the window with a cosine and a sine</span>
+        re += x[n] · cos(2π · k · n / N)
+        im −= x[n] · sin(2π · k · n / N)
+    amplitude[k] = sqrt(re² + im²) · 2 / N
+    phase[k]     = atan2(im, re)
+<span class="c"># the FFT gets the same result by reusing shared sums: N · log2(N) work instead of N²</span></pre>
+  </section>
+
+  <section class="card">
+    <h2>The window: pretending the sound repeats</h2>
+    <p class="muted">The FFT assumes the window repeats forever. If a sine does not complete a whole number of cycles inside it, the repetition has a jump at the seam, and the spectrum smears into neighboring frequencies: <b>leakage</b>. The fix is to fade the window in and out (a Hann window) so the seam disappears. The peak gets a little wider, the smear goes away.</p>
+    <div class="controls" id="c2"></div>
+    <canvas id="w2" height="150"></canvas>
+    <canvas id="s2" height="200"></canvas>
+    <div class="readout" id="r2"></div>
+  </section>
+
+  <section class="card">
+    <h2>The trade-off: time or frequency, not both</h2>
+    <p class="muted">A longer window separates frequencies better (bins get closer together) but tells you less about <i>when</i> things happened: everything inside the window is averaged. A short window catches each drum hit sharply but cannot tell a C from a C#. Change the size and watch the spectrogram (time left to right, frequency bottom to top, brightness = level).</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="spec" height="300"></canvas>
+    <div class="readout" id="r3"></div>
+    <p class="note real">Analyzers and spectral plugins never use a single window: they slide the window along in small steps (a hop of 25–50 % of the window) and show or process the overlapping results. Spectral editors (iZotope RX and friends) even let you paint in that picture and transform back to samples.</p>
+  </section>
+
+  <section class="card">
+    <h2>Live: your microphone</h2>
+    <p class="muted">The same analysis on whatever the microphone hears, about 60 times a second. Sing a note, whistle, clap.</p>
+    <div class="btnrow" id="p4"><span class="muted small" id="micstatus"></span></div>
+    <canvas id="live" height="240"></canvas>
+    <div class="readout" id="r4">press start</div>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: what is "fast" about it, bins vs notes, and where the FFT hides <span class="lvl">optional</span></summary>
+    <p><b>Fast:</b> the straightforward way (the pseudo-code above) needs N × N multiplications: for N = 4096 that is 16.8 million per window. The FFT reuses the sums shared by even and odd samples and needs about N × log₂(N) = 49 000. That is 340 times less, and it is why real-time spectral processing exists at all (Cooley and Tukey, 1965; Gauss had the idea in 1805).</p>
+    <p><b>Bins are linear, notes are logarithmic.</b> The FFT delivers frequencies at equal spacing: at 48 kHz with 2048 points, every 23.4 Hz. Musical notes are spaced by ratios. Around 400 Hz, 23 Hz is a whole tone; around 10 kHz it is a tenth of a semitone. A spectrum analyzer therefore has plenty of detail in the treble and almost none in the bass, unless it uses a very long window or a different transform for the low end. That is also why bass instruments are so hard for pitch detectors and spectral tools.</p>
+    <p><b>Where it hides:</b> convolution reverb (multiplying spectra instead of convolving samples), vocoders and phase vocoders (time stretch, pitch shift), noise reduction, linear-phase EQs, pitch correction, and the loudness meter's filters in some implementations. The next pages use it.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const noteOf = f => { const m = DAL.hzToMidi(Math.max(1, f)); return DAL.noteName(Math.round(m)) + (Math.round((m - Math.round(m)) * 100) >= 0 ? '+' : '') + Math.round((m - Math.round(m)) * 100); };
+
+  // ---- demo 1: rebuild from k sines ----------------------------------------------------------
+  const N1 = 1024; let vio = null, win1 = null, spec1 = null;
+  const c1 = document.getElementById('c1');
+  const k1 = DAL.slider(c1, { label: 'number of sines used to rebuild', min: 1, max: 512, step: 1, value: 3, width: 320, onChange: update1 });
+  DAL.buttons(c1, { label: 'quick', options: [{ value: 1, label: '1' }, { value: 3, label: '3' }, { value: 8, label: '8' }, { value: 30, label: '30' }, { value: 512, label: 'all 512' }], onChange: v => { k1.set(+v); update1(); } });
+  DAL.sample('violin_A4').then(x => {
+    vio = x; win1 = Float32Array.from(x.subarray(Math.round(1.0 * SR), Math.round(1.0 * SR) + N1));
+    const re = Float64Array.from(win1), im = new Float64Array(N1); DAL.fft(re, im);
+    spec1 = { re, im, mag: Array.from({ length: N1 / 2 }, (_, k) => 2 * Math.hypot(re[k], im[k]) / N1) };
+    spec1.order = spec1.mag.map((m, k) => k).sort((a, b) => spec1.mag[b] - spec1.mag[a]);
+    update1();
+  });
+  function rebuild(k) {
+    const re = new Float64Array(N1), im = new Float64Array(N1); const keep = new Set(spec1.order.slice(0, k));
+    keep.forEach(b => { re[b] = spec1.re[b]; im[b] = spec1.im[b]; if (b > 0) { re[N1 - b] = spec1.re[N1 - b]; im[N1 - b] = spec1.im[N1 - b]; } });
+    DAL.ifft(re, im); return Float32Array.from(re);
+  }
+  let reb1 = null;
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play the rebuilt window (looped)', loop: true, render: () => { if (!reb1) return null; const w = DAL.hann(N1), o = new Float32Array(N1 * 40); for (let r = 0; r < 80; r++) for (let i = 0; i < N1; i++) o[r * N1 / 2 + i] = (o[r * N1 / 2 + i] || 0) + reb1[i] * w[i]; return o; } });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play the original window', loop: true, primary: false, render: () => { const w = DAL.hann(N1), o = new Float32Array(N1 * 40); for (let r = 0; r < 80; r++) for (let i = 0; i < N1; i++) o[r * N1 / 2 + i] = (o[r * N1 / 2 + i] || 0) + win1[i] * w[i]; return o; } });
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!win1) return; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); const r = DAL.peak(win1) * 1.2; DAL.drawWave(ctx, win1, box, { color: DAL.color.in(), lineWidth: 1.5, min: -r, max: r }); if (reb1) DAL.drawWave(ctx, reb1, box, { color: DAL.color.out(), lineWidth: 2, min: -r, max: r }); DAL.text(ctx, N1 + ' samples = ' + DAL.fmt.ms(N1 / SR * 1000), box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  const s1 = DAL.canvas('#s1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 40, y: 8, w: w - 50, h: h - 30 }; if (!spec1) return; DAL.drawGrid(ctx, box, { rows: 4, cols: 10, zero: false });
+    const kmax = Math.round(6000 / (SR / N1)), keep = new Set(spec1.order.slice(0, k1.value)), mx = spec1.mag[spec1.order[0]] || 1;
+    const bw = box.w / kmax;
+    for (let k = 0; k < kmax; k++) { const v = spec1.mag[k] / mx; ctx.fillStyle = keep.has(k) ? DAL.color.out() : 'rgba(79,209,255,.45)'; ctx.fillRect(box.x + k * bw, box.y + box.h - v * box.h, Math.max(1, bw - 1), v * box.h); }
+    for (let f = 0; f <= 6000; f += 1000) DAL.text(ctx, f / 1000 + ' kHz', box.x + f / 6000 * box.w, h - 6, { align: 'center' });
+    DAL.text(ctx, 'amplitude of each frequency (linear). Amber = used for the rebuild.', box.x + 6, box.y + 12);
+  } });
+  function update1() {
+    if (!spec1) return; reb1 = rebuild(k1.value); w1.redraw(); s1.redraw(); p1.refresh();
+    let err = 0; for (let i = 0; i < N1; i++) err += (reb1[i] - win1[i]) ** 2; const sig = win1.reduce((a, v) => a + v * v, 0);
+    const top = spec1.order.slice(0, 5).map(k => `${DAL.fmt.hz(k * SR / N1).padStart(10)}  (${noteOf(k * SR / N1)})  amp ${spec1.mag[k].toFixed(3)}`);
+    DAL.readout('#r1', `strongest frequencies in this window:\n${top.join('\n')}\nusing ${k1.value} of 512 → the rebuild misses <b>${err / sig < 1e-9 ? 'nothing' : DAL.fmt.db(10 * Math.log10(err / sig)) + ' of the energy'}</b>`);
+  }
+
+  // ---- demo 2: windows and leakage ------------------------------------------------------------
+  const N2 = 1024, c2 = document.getElementById('c2');
+  const fit = DAL.buttons(c2, { label: 'sine', value: 'no', options: [{ value: 'yes', label: 'fits the window (exactly 10 cycles)' }, { value: 'no', label: 'does not fit (10.5 cycles)' }], onChange: update2 });
+  const wtype = DAL.buttons(c2, { label: 'window', value: 'rect', options: [{ value: 'rect', label: 'rectangular (none)' }, { value: 'hann', label: 'Hann (fade in / out)' }], onChange: update2 });
+  const sig2 = () => { const cyc = fit.value === 'yes' ? 10 : 10.5, o = new Float32Array(N2); for (let i = 0; i < N2; i++) o[i] = 0.8 * Math.sin(2 * Math.PI * cyc * i / N2); return o; };
+  const w2 = DAL.canvas('#w2', { height: 150, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 2, cols: 8 });
+    const x = sig2(), win = wtype.value === 'hann' ? DAL.hann(N2) : null, y = win ? x.map((v, i) => v * win[i]) : x;
+    // show two repetitions to make the seam visible
+    const two = new Float32Array(2 * N2); two.set(y, 0); two.set(y, N2);
+    DAL.drawWave(ctx, two, box, { color: DAL.color.in(), lineWidth: 1.5 });
+    if (win) { const ww = new Float32Array(2 * N2); for (let i = 0; i < 2 * N2; i++) ww[i] = 0.8 * win[i % N2]; DAL.drawWave(ctx, ww, box, { color: DAL.color.out(), lineWidth: 1, dash: [3, 3] }); }
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(box.x + box.w / 2, box.y); ctx.lineTo(box.x + box.w / 2, box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'seam: the window repeated', box.x + box.w / 2 + 6, box.y + 12, { color: DAL.color.err() });
+  } });
+  const s2 = DAL.canvas('#s2', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
+    const db = DAL.spectrumDb(sig2(), N2, { window: wtype.value === 'hann' ? undefined : false });
+    DAL.drawSpectrum(ctx, db, box, { sr: SR, dbMin: -100, dbMax: 0, fmin: 100, fmax: 5000, color: DAL.color.out(), fill: true });
+    DAL.text(ctx, 'the sine is at ' + DAL.fmt.hz((fit.value === 'yes' ? 10 : 10.5) * SR / N2), box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update2() {
+    w2.redraw(); s2.redraw();
+    const db = DAL.spectrumDb(sig2(), N2, { window: wtype.value === 'hann' ? undefined : false }); const peak = Math.max(...db); const far = db[Math.round(10 * 4)]; // 4 bins… use bin 40 (~4x away)
+    let cnt = 0; for (let k = 0; k < db.length; k++) if (db[k] > peak - 40) cnt++;
+    DAL.readout('#r2', `bins within 40 dB of the peak: <b>${cnt}</b> of 512   level at 30 bins away: ${DAL.fmt.db(db[40] - peak)} relative to the peak\n${fit.value === 'no' && wtype.value === 'rect' ? '<span class="err">leakage: the jump at the seam smears energy across the whole spectrum</span>' : fit.value === 'no' ? '<span class="ok">the Hann window removes the seam: a clean peak, slightly wider</span>' : '<span class="ok">whole cycles: no seam, one clean line (real music never fits this nicely)</span>'}`);
+  }
+  update2();
+
+  // ---- demo 3: resolution / spectrogram -------------------------------------------------------------
+  const c3 = document.getElementById('c3'); const SIZES = [256, 512, 1024, 2048, 4096, 8192];
+  let src3 = null, srcName3 = 'piano_phrase', img = null, pos3 = -1;
+  DAL.sampleSelect(c3, { label: 'sound', value: srcName3, include: ['piano_phrase', 'orchestra_phrase', 'drum_loop', 'violin_A4'], onChange: n => { srcName3 = n; load3(); } });
+  const nsz = DAL.slider(c3, { label: 'FFT size (window length)', min: 0, max: SIZES.length - 1, step: 1, value: 3, width: 240, fmt: v => SIZES[v] + ' samples', onChange: update3 });
+  function load3() { DAL.sample(srcName3).then(x => { src3 = x; update3(); }); }
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play', render: () => src3, onPosition: f => { pos3 = f; specC.redraw(); } });
+  const ROWS = 240, FMIN = 40, FMAX = 16000;
+  function spectrogram() {
+    const N = SIZES[nsz.value], hop = Math.max(64, N / 4), frames = Math.max(1, Math.floor((src3.length - N) / hop)), cols = Math.min(frames, 900), step = frames / cols;
+    const win = DAL.hann(N), re = new Float64Array(N), im = new Float64Array(N), data = new Uint8ClampedArray(cols * ROWS * 4);
+    const rowBin = []; for (let r = 0; r < ROWS; r++) { const f0 = FMIN * Math.pow(FMAX / FMIN, r / ROWS), f1 = FMIN * Math.pow(FMAX / FMIN, (r + 1) / ROWS); rowBin.push([Math.floor(f0 / SR * N), Math.max(Math.floor(f0 / SR * N) + 1, Math.ceil(f1 / SR * N))]); }
+    for (let c = 0; c < cols; c++) {
+      const o = Math.floor(c * step) * hop; let ws = 0;
+      for (let i = 0; i < N; i++) { re[i] = (src3[o + i] || 0) * win[i]; im[i] = 0; ws += win[i]; }
+      DAL.fft(re, im);
+      for (let r = 0; r < ROWS; r++) { let m = 0; for (let k = rowBin[r][0]; k < rowBin[r][1] && k < N / 2; k++) m = Math.max(m, Math.hypot(re[k], im[k])); const db = 20 * Math.log10(Math.max(1e-9, 2 * m / ws)); const t = Math.max(0, Math.min(1, (db + 80) / 80)); const p = ((ROWS - 1 - r) * cols + c) * 4;
+        // dark → cyan → white
+        const a = Math.min(1, t * 1.6), b = Math.max(0, (t - 0.6) / 0.4); data[p] = 14 + (79 - 14) * a + (255 - 79) * b; data[p + 1] = 17 + (209 - 17) * a + (255 - 209) * b; data[p + 2] = 23 + (255 - 23) * a; data[p + 3] = 255; }
+    }
+    const off = document.createElement('canvas'); off.width = cols; off.height = ROWS; off.getContext('2d').putImageData(new ImageData(data, cols, ROWS), 0, 0); return off;
+  }
+  const specC = DAL.canvas('#spec', { height: 300, draw: (ctx, w, h) => {
+    const box = { x: 50, y: 8, w: w - 60, h: h - 30 }; if (!img) return;
+    ctx.imageSmoothingEnabled = false; ctx.drawImage(img, box.x, box.y, box.w, box.h);
+    [100, 1000, 10000].forEach(f => { const y = box.y + box.h - Math.log(f / FMIN) / Math.log(FMAX / FMIN) * box.h; DAL.text(ctx, DAL.fmt.hz(f), box.x - 4, y + 4, { align: 'right' }); ctx.strokeStyle = 'rgba(255,255,255,.15)'; ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.w, y); ctx.stroke(); });
+    for (let s = 0; s <= Math.floor(src3.length / SR); s++) DAL.text(ctx, s + ' s', box.x + s * SR / src3.length * box.w, h - 6, { align: 'center' });
+    if (pos3 >= 0) { ctx.strokeStyle = DAL.color.out(); ctx.beginPath(); ctx.moveTo(box.x + pos3 * box.w, box.y); ctx.lineTo(box.x + pos3 * box.w, box.y + box.h); ctx.stroke(); }
+  } });
+  function update3() {
+    if (!src3) return; img = spectrogram(); specC.redraw();
+    const N = SIZES[nsz.value], binHz = SR / N;
+    DAL.readout('#r3', `${N} samples → frequency resolution <b>${binHz.toFixed(1)} Hz per bin</b>   time resolution <b>${DAL.fmt.ms(N / SR * 1000)}</b> per window\nat 110 Hz (A2) the next semitone is 6.5 Hz away → ${binHz > 6.5 ? '<span class="err">cannot tell A2 from A#2</span>' : '<span class="ok">can tell A2 from A#2</span>'};  a drum hit is ~5 ms → ${N / SR * 1000 > 10 ? '<span class="err">smeared over ' + DAL.fmt.ms(N / SR * 1000) + '</span>' : '<span class="ok">sharp</span>'}`);
+  }
+  load3();
+
+  // ---- demo 4: live mic ---------------------------------------------------------------------------
+  let an = null, micSrc = null, raf = 0;
+  const btn = DAL.button(document.getElementById('p4'), '● Start microphone', async () => {
+    if (an) { stopMic(); return; }
+    try {
+      micSrc = await DAL.mic(); const ctx = DAL.ctx(); an = ctx.createAnalyser(); an.fftSize = 4096; an.smoothingTimeConstant = 0.6; micSrc.connect(an);
+      btn.textContent = '■ Stop microphone'; btn.classList.add('playing'); document.getElementById('micstatus').textContent = 'listening (not played back, no feedback)'; tick();
+    } catch (e) { document.getElementById('micstatus').textContent = 'microphone not available: ' + e.message; }
+  }, 'primary');
+  document.getElementById('p4').insertBefore(btn, document.getElementById('micstatus'));
+  function stopMic() { cancelAnimationFrame(raf); if (micSrc) { micSrc.mediaStream.getTracks().forEach(t => t.stop()); micSrc.disconnect(); } an = null; micSrc = null; btn.textContent = '● Start microphone'; btn.classList.remove('playing'); document.getElementById('micstatus').textContent = ''; }
+  const liveC = DAL.canvas('#live', { height: 240, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!an) { DAL.text(ctx, 'microphone off', box.x + 10, box.y + 20); return; }
+    const db = new Float32Array(an.frequencyBinCount); an.getFloatFrequencyData(db);
+    DAL.drawSpectrum(ctx, db, box, { sr: DAL.sr(), dbMin: -100, dbMax: -10, color: DAL.color.in(), fill: true });
+    let mk = 0; for (let k = 2; k < db.length; k++) if (db[k] > db[mk]) mk = k; const f = mk * DAL.sr() / an.fftSize;
+    if (db[mk] > -70) DAL.readout('#r4', `loudest frequency: <b>${DAL.fmt.hz(f)}</b> ≈ ${noteOf(f)}   level ${DAL.fmt.db(db[mk])}`);
+  } });
+  function tick() { if (!an) return; liveC.redraw(); raf = requestAnimationFrame(tick); }
+})();
+</script>
+</body>
+</html>

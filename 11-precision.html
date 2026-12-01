@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Headroom and precision</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Headroom, precision and sample rate conversion</h1>
+    <p class="lead">Three "does it matter?" questions in one page: does mixing in 64-bit sound better than 32-bit, where does the engine actually lose precision, and what happens when a 44.1 kHz file lands in a 48 kHz session. Short version: float precision is almost never the problem, but filters and cheap resampling can be.</p>
+  </header>
+
+  <section class="card">
+    <h2>Summing many tracks: 32 vs 64 bit</h2>
+    <p class="muted">We add up N tracks of the same material at random levels, once with 32-bit floats (rounding after every addition, as a 32-bit engine does) and once with 64-bit floats, and compare both to an exact reference. The pink line is the rounding noise of the 32-bit sum, the purple line the rounding noise of the 64-bit sum. Notice where both sit.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>the mix</span><span><i style="background:var(--err)"></i>rounding error of the 32-bit sum</span><span><i style="background:var(--acc)"></i>rounding error of the 64-bit sum</span></div>
+    <div class="readout" id="r1"></div>
+    <p class="note">The 32-bit rounding noise lands around −140 dB below the mix, below the noise of any converter, microphone or room by a wide margin. 64-bit summing lowers it to below −300 dB. You will not hear the difference; DAWs use 64-bit because it is free on modern CPUs and removes the question. Where precision <i>does</i> bite is below.</p>
+  </section>
+
+  <section class="card">
+    <h2>Where precision bites: filter coefficients at low frequencies</h2>
+    <p class="muted">An EQ band (biquad) at a very low frequency relative to the sample rate needs coefficients extremely close to 1 and −2. Rounding them to 32-bit shifts the filter. Pick a low cutoff and a high sample rate and compare the response computed with 64-bit coefficients (cyan) to the same filter with its coefficients rounded to 32-bit (amber).</p>
+    <div class="controls" id="c2"></div>
+    <canvas id="w2" height="240"></canvas>
+    <div class="readout" id="r2"></div>
+    <p class="note real">Plugins keep their filter state and coefficients in 64-bit, or use filter structures that are less sensitive (state-variable, lattice), even when the audio buffers are 32-bit. This is the real reason "double precision processing" exists as a feature, not the mix bus.</p>
+  </section>
+
+  <section class="card">
+    <h2>Sample rate conversion: a 44.1 kHz file in a 48 kHz session</h2>
+    <p class="muted">The DAW must create 48 000 samples per second from 44 100. A cheap converter draws straight lines between the existing samples (linear interpolation); a good one uses the band-limited sinc reconstruction from the <a href="06-reconstruction.html">D/A page</a>. Here the sample is converted down to a low rate and back up both ways, so the difference is easy to hear and see.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="w3" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original</span><span><i style="background:var(--out)"></i>after conversion</span></div>
+    <div class="readout" id="r3"></div>
+    <p class="note">Modern DAWs and every serious plugin host use high-quality conversion, but <b>real-time</b> conversion (playing a file at the wrong rate without pre-conversion, or an interface clocked differently from the session) is often cheaper and audibly worse. Converting the files once, offline, is the safe path. The same arithmetic runs inside oversampling plugins (saturation, limiters), which internally go to 2–8× the session rate and back; see the <a href="17-saturation.html">saturation page</a>.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: small print on precision <span class="lvl">optional</span></summary>
+    <ul>
+      <li><b>Float has no fixed noise floor.</b> A 32-bit float signal at −100 dBFS still carries 24 bits of detail relative to itself. The "144 dB" number is the gap between a value and its smallest step at that level, not a floor.</li>
+      <li><b>Exporting to 16 or 24-bit integer</b> is where a floor appears. Dither then (see <a href="05-bitdepth.html">bit depth</a>).</li>
+      <li><b>Denormals</b>: floats below about 10<sup>−38</sup> switch the CPU into a slow mode. A reverb tail decaying forever ends up there. Plugins flush them to zero.</li>
+      <li><b>Order matters</b>: in float, (a + b) + c is not always equal to a + (b + c). Two DAWs that sum the same tracks in a different order produce files that differ in the last bit. Null tests between DAWs are therefore not exact, and that is fine.</li>
+    </ul>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  // ---- summing ------------------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  let src = null;
+  const nT = DAL.slider(c1, { label: 'tracks summed', min: 2, max: 128, step: 1, value: 32, width: 240, onChange: update1 });
+  const gains = Array.from({ length: 128 }, (_, i) => Math.pow(10, (-20 * Math.random() - 6) / 20) * (i % 7 === 3 ? -1 : 1));
+  const shifts = Array.from({ length: 128 }, () => Math.floor(Math.random() * 2000));
+  let cur1 = null;
+  function compute1() {
+    if (!src) return null;
+    const n = src.length - 2100, N = nT.value;
+    // s32: a 32-bit engine (round after every addition). s64: a 64-bit engine. ref: exact sum (Neumaier compensated summation, error far below 64-bit rounding).
+    const s64 = new Float64Array(n), s32 = new Float32Array(n), refSum = new Float64Array(n), refComp = new Float64Array(n);
+    for (let k = 0; k < N; k++) {
+      const g = gains[k], o = shifts[k];
+      for (let i = 0; i < n; i++) {
+        const v = src[i + o] * g;
+        s64[i] += v;
+        s32[i] = Math.fround(s32[i] + Math.fround(v));
+        const t = refSum[i] + v;
+        refComp[i] += Math.abs(refSum[i]) >= Math.abs(v) ? (refSum[i] - t) + v : (v - t) + refSum[i];
+        refSum[i] = t;
+      }
+    }
+    let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(s64[i]));
+    const norm = 0.9 / pk; const mix = new Float32Array(n), err = new Float32Array(n), err64 = new Float64Array(n);
+    for (let i = 0; i < n; i++) { const ref = refSum[i] + refComp[i]; mix[i] = ref * norm; err[i] = (s32[i] - ref) * norm; err64[i] = (s64[i] - ref) * norm; }
+    return cur1 = { mix, err, err64 };
+  }
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play the mix', loop: true, render: () => (cur1 || compute1()).mix });
+  const p1e = DAL.player(document.getElementById('p1'), { label: 'Play the 32-bit rounding error (boosted by 120 dB)', loop: true, primary: false, render: () => { const e = (cur1 || compute1()).err; return e.map(v => Math.max(-1, Math.min(1, v * 1e6))); } });
+  const p1f = DAL.player(document.getElementById('p1'), { label: 'Play the 64-bit rounding error (boosted by 300 dB)', loop: true, primary: false, render: () => { const e = (cur1 || compute1()).err64; return Float32Array.from(e, v => Math.max(-1, Math.min(1, v * 1e15))); } });
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!cur1) return;
+    const N = 8192, avg = x => { const acc = new Float32Array(N / 2); let c = 0; for (let o = 0; o + N < x.length && c < 10; o += N * 4, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 10; } return acc; };
+    const BOOST = 160; // the spectrum helper floors at −180 dB, so analyse the 64-bit error boosted by 160 dB and draw it 160 dB lower
+    const err64boosted = Float32Array.from(cur1.err64, v => v * 1e8);
+    const s64db = avg(err64boosted).map(v => v - BOOST);
+    DAL.drawSpectrum(ctx, avg(cur1.mix), box, { sr: SR, dbMin: -360, dbMax: 0, dbStep: 60, color: DAL.color.in(), fill: true });
+    DAL.drawSpectrum(ctx, avg(cur1.err), box, { sr: SR, dbMin: -360, dbMax: 0, color: DAL.color.err(), labels: false });
+    DAL.drawSpectrum(ctx, s64db, box, { sr: SR, dbMin: -360, dbMax: 0, color: DAL.color.acc(), labels: false });
+    DAL.text(ctx, 'mix (cyan), 32-bit rounding error (pink), 64-bit rounding error (purple)', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update1() { compute1(); w1.redraw(); p1.refresh(); p1e.refresh(); if (!cur1) return; const mixDb = DAL.db(DAL.rms(cur1.mix)), e32 = DAL.db(DAL.rms(cur1.err)), e64 = 20 * Math.log10(Math.max(1e-30, DAL.rms(cur1.err64)));
+    DAL.readout('#r1', `${nT.value} tracks: mix level ${DAL.fmt.db(mixDb)} RMS\n32-bit engine: rounding error <span class="err">${e32.toFixed(1)} dB</span> RMS → <b>${(mixDb - e32).toFixed(0)} dB</b> below the mix\n64-bit engine: rounding error <span style="color:var(--acc)">${e64.toFixed(1)} dB</span> RMS → <b>${(mixDb - e64).toFixed(0)} dB</b> below the mix   (your converter's noise floor is around −120 dB; the quietest sound you can hear is about −130 dB below a loud concert)`); }
+  DAL.sample('orchestra_phrase').then(x => { src = x; update1(); });
+
+  // ---- coefficients ---------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const f0 = DAL.slider(c2, { label: 'filter frequency', min: 0, max: 1, step: 0.001, value: 0.1, width: 240, fmt: v => DAL.fmt.hz(10 * Math.pow(100, v)), onChange: update2 });
+  const sr2 = DAL.buttons(c2, { label: 'sample rate', value: 192000, options: [{ value: 44100, label: '44.1k' }, { value: 96000, label: '96k' }, { value: 192000, label: '192k' }], onChange: update2 });
+  const type2 = DAL.buttons(c2, { label: 'type', value: 'lowpass', options: [{ value: 'lowpass', label: 'low pass' }, { value: 'peak', label: 'peak +6 dB, Q 0.7' }], onChange: update2 });
+  const w2 = DAL.canvas('#w2', { height: 240, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
+    const sr = +sr2.value, f = 10 * Math.pow(100, f0.value);
+    const c64 = DAL.biquad(type2.value, f, 0.707, 6, sr);
+    const c32 = {}; for (const k of ['b0', 'b1', 'b2', 'a1', 'a2']) c32[k] = Math.fround(c64[k]);
+    const dbMin = -30, dbMax = 12, fmin = 5, fmax = 2000;
+    const fx = ff => box.x + Math.log(ff / fmin) / Math.log(fmax / fmin) * box.w, fy = d => box.y + box.h - (DAL.clamp(d, dbMin, dbMax) - dbMin) / (dbMax - dbMin) * box.h;
+    ctx.strokeStyle = DAL.color.grid(); [10, 20, 50, 100, 200, 500, 1000].forEach(ff => { ctx.beginPath(); ctx.moveTo(fx(ff), box.y); ctx.lineTo(fx(ff), box.y + box.h); ctx.stroke(); DAL.text(ctx, DAL.fmt.hz(ff), fx(ff) + 3, box.y + box.h - 4); });
+    for (let d = dbMax; d > dbMin; d -= 6) { ctx.beginPath(); ctx.moveTo(box.x, fy(d)); ctx.lineTo(box.x + box.w, fy(d)); ctx.stroke(); DAL.text(ctx, d + ' dB', box.x + 4, fy(d) - 2); }
+    const curve = (c, color, lw) => { ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.beginPath(); for (let px = 0; px <= box.w; px++) { const ff = fmin * Math.pow(fmax / fmin, px / box.w); const y = fy(DAL.biquadResponseDb(c, ff, sr)); px ? ctx.lineTo(box.x + px, y) : ctx.moveTo(box.x + px, y); } ctx.stroke(); };
+    curve(c64, DAL.color.in(), 3); curve(c32, DAL.color.out(), 1.5);
+    let maxErr = 0, at = 0; for (let px = 0; px <= 200; px++) { const ff = fmin * Math.pow(fmax / fmin, px / 200); const e = Math.abs(DAL.biquadResponseDb(c32, ff, sr) - DAL.biquadResponseDb(c64, ff, sr)); if (e > maxErr) { maxErr = e; at = ff; } }
+    const show = v => v.toFixed(9);
+    DAL.readout('#r2', `${type2.value} at ${DAL.fmt.hz(f)}, sample rate ${(sr / 1000)} kHz\ncoefficients 64-bit:  a1 = ${show(c64.a1)}   a2 = ${show(c64.a2)}   b0 = ${c64.b0.toExponential(6)}\ncoefficients 32-bit:  a1 = ${show(c32.a1)}   a2 = ${show(c32.a2)}   b0 = ${c32.b0.toExponential(6)}\nlargest response difference: <b class="${maxErr > 1 ? 'err' : maxErr > 0.1 ? 'out' : 'ok'}">${maxErr.toFixed(3)} dB</b> near ${DAL.fmt.hz(at)}  ${maxErr > 1 ? '← audibly wrong' : maxErr > 0.1 ? '← measurable' : '← harmless'}`);
+  } });
+  function update2() { w2.redraw(); }
+  update2();
+
+  // ---- sample rate conversion ---------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  let src3 = null, name3 = 'glock_C6', cache3 = {};
+  DAL.sampleSelect(c3, { label: 'sound', value: name3, include: ['glock_C6', 'violin_A4', 'cymbal', 'orchestra_phrase', 'piano_phrase'], onChange: n => { name3 = n; cache3 = {}; DAL.sample(n).then(x => { src3 = x; update3(); }); } });
+  const low = DAL.buttons(c3, { label: 'convert down to', value: 22050, options: [{ value: 32000, label: '32 kHz' }, { value: 22050, label: '22.05 kHz' }, { value: 16000, label: '16 kHz' }], onChange: update3 });
+  const method = DAL.buttons(c3, { label: 'and back up with', value: 'linear', options: [{ value: 'linear', label: 'straight lines (cheap)' }, { value: 'sinc', label: 'band-limited (good)' }], onChange: update3 });
+  const render3 = () => { if (!src3) return null; const key = low.value + method.value; if (cache3[key]) return cache3[key]; const down = DAL.sincResample(src3, SR, +low.value); const up = method.value === 'linear' ? DAL.linearResample(down, +low.value, SR) : DAL.sincResample(down, +low.value, SR); return cache3[key] = up; };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play converted', loop: true, render: render3 });
+  const p3o = DAL.player(document.getElementById('p3'), { label: 'Play original', loop: true, primary: false, render: () => src3 });
+  const w3 = DAL.canvas('#w3', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!src3) return; const y = render3();
+    const N = 4096, avg = x => { const acc = new Float32Array(N / 2); let c = 0; for (let o = Math.floor(x.length * 0.05); o + N < x.length && c < 16; o += 8192, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 16; } return acc; };
+    DAL.drawSpectrum(ctx, avg(src3), box, { sr: SR, dbMin: -100, dbMax: 0, color: DAL.color.in(), fill: true });
+    DAL.drawSpectrum(ctx, avg(y), box, { sr: SR, dbMin: -100, dbMax: 0, color: DAL.color.out(), labels: false, lineWidth: 2 });
+    const ny = low.value / 2, fx = f => box.x + Math.log(f / 20) / Math.log(20000 / 20) * box.w;
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(fx(ny), box.y); ctx.lineTo(fx(ny), box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    const right = fx(ny) > box.x + box.w * 0.6; DAL.text(ctx, 'nothing above ' + DAL.fmt.hz(ny) + ' should come back', fx(ny) + (right ? -4 : 4), box.y + 14, { color: DAL.color.err(), align: right ? 'right' : 'left' });
+  } });
+  function update3() { w3.redraw(); p3.refresh(); if (!src3) return; const y = render3(); const ny = low.value / 2, db = DAL.spectrumDb(y, 8192, { offset: Math.floor(y.length * 0.1) }); let above = -200; for (let k = Math.ceil(ny / (SR / 8192)); k < db.length; k++) above = Math.max(above, db[k]); DAL.readout('#r3', `${method.value === 'linear' ? 'straight-line interpolation' : 'band-limited interpolation'}: loudest content that appeared above ${DAL.fmt.hz(ny)}: <b class="${above > -80 ? 'err' : 'ok'}">${above < -99 ? 'none' : DAL.fmt.db(above)}</b>  ${above > -80 ? '← mirror images of the real content, a metallic sheen' : '← clean'}`); }
+  DAL.sample(name3).then(x => { src3 = x; update3(); });
+})();
+</script>
+</body>
+</html>

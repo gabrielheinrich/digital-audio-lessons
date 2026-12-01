@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time stretch and pitch shift</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Time stretch and pitch shift</h1>
+    <p class="lead">On tape, slowing down and dropping the pitch are the same thing. In the DAW, a list of numbers can be played at a different speed just as easily (and with the same result), but we usually want one without the other: a cue that is 3 % too long, a sample a semitone off. Separating time from pitch means taking the sound apart and putting it back together.</p>
+  </header>
+
+  <section class="card">
+    <h2>The easy way, and why it is not enough: resampling</h2>
+    <p class="muted">Read the samples faster or slower. Half speed doubles the length <i>and</i> drops everything an octave. This is exactly what a sampler does when you play a sample on a different key, and it is why a piano sample played two octaves down sounds like a piano the size of a house.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="150"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original</span><span><i style="background:var(--out)"></i>resampled: shorter or longer, pitch changes with it</span></div>
+    <div class="readout" id="r1"></div>
+  </section>
+
+  <section class="card">
+    <h2>Grains: cut it up and lay the pieces out differently</h2>
+    <p class="muted">Cut the sound into short overlapping snippets ("grains", here 50 ms with soft edges), then place them on the output closer together or further apart than they were in the input. Each grain keeps its own pitch, so the pitch stays; the spacing changes the length. The cost: the grains do not join seamlessly, you hear a flutter, worst on sustained tones at extreme settings.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="220"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>grains read from the input</span><span><i style="background:var(--out)"></i>the same grains placed on the output</span></div>
+    <pre class="code" data-title="pseudo-code">grain = 50 ms, hop = 25 ms                       <span class="c"># 50 % overlap, Hann-shaped edges</span>
+for k in 0 .. numberOfOutputGrains:
+    readPos  = k · hop / stretch                 <span class="c"># where to take the grain from</span>
+    writePos = k · hop                           <span class="c"># where to put it</span>
+    output[writePos ..] += window · input[readPos .. readPos + grain]</pre>
+  </section>
+
+  <section class="card">
+    <h2>The phase vocoder: take the spectrum apart, move it, rebuild it</h2>
+    <p class="muted">The professional version analyses the sound as a sequence of spectra (an <a href="19-fft.html">FFT</a> every 512 samples), then writes those spectra out again at a different spacing. The trick that makes it work: for every frequency line, the <b>phase</b> is advanced by exactly how far that sine would have travelled in the new spacing, so the sines join up smoothly from frame to frame. Because pitch is now a property of each spectrum, it can be changed separately: stretch, then resample back to the original length.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="w3" height="200"></canvas>
+    <canvas id="w4" height="200"></canvas>
+    <div class="legend"><span>top: original spectrogram (time → right, frequency → up)</span><span>bottom: processed. Stretch moves the picture sideways, pitch shift moves it up or down.</span></div>
+    <div class="readout" id="r3"></div>
+    <div class="blocks"><div class="blk in">input</div><span class="arr">→</span><div class="blk">FFT every 512 samples<small>analysis frames</small></div><span class="arr">→</span><div class="blk hi">per frequency line:<br>keep magnitude,<br>advance phase by the new hop<small>the vocoder trick</small></div><span class="arr">→</span><div class="blk">inverse FFT, overlap-add<br>every 512 × stretch samples</div><span class="arr">→</span><div class="blk">resample<small>for pitch shift only</small></div><span class="arr">→</span><div class="blk out">output</div></div>
+    <p><b>Why it smears.</b> A drum hit is one sharp moment, but inside a 2048-sample frame it is spread over 43 ms. After the phases are re-adjusted, the hit is reconstructed from sines whose phases no longer line up at one instant, so the transient becomes a soft "whoosh" and sustained notes gain a hollow, phasey quality. The piano demo shows it clearly at 2×; the violin hides it well.</p>
+    <p class="note real">Élastique, Melodyne, Logic's Flex, Ableton's Warp, Kontakt's Time Machine: all phase-vocoder descendants with extra machinery. They detect transients and pass them through unstretched (only the sustained part between hits is stretched), lock the phases of neighbouring lines around each spectral peak so a note stays one note, keep the <i>formants</i> of a voice in place while the pitch moves, and do it all in real time with a fixed latency.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: transients, formants and what Melodyne does differently <span class="lvl">optional</span></summary>
+    <ul>
+      <li><b>Transient preservation.</b> Detect sudden rises in energy, and at those frames reset all phases to the input's phases (or simply copy the frame unstretched). The stretch is then "borrowed" from the sustained parts around it. This is what makes a stretched drum loop usable.</li>
+      <li><b>Formants.</b> A voice has resonances (formants) fixed by the size of the mouth and throat, independent of the sung note. Shift the whole spectrum up 7 semitones and the formants move too: a chipmunk, or a giant when shifting down. Formant-preserving shifters estimate the spectral envelope (a smooth curve over the peaks), move only the harmonics, and re-apply the original envelope.</li>
+      <li><b>Melodyne / polyphonic editing.</b> Instead of frames, the audio is decomposed into tracked partials (sine waves with their own frequency and amplitude over time) plus a noise residual. Each note is then a group of partials that can be moved in pitch and time individually, which is how a chord can be re-voiced after the fact.</li>
+      <li><b>Real time.</b> An offline stretch can look ahead and choose the best frames; a real-time one in a sampler has to decide now, with a fixed latency of one or two frames (20–50 ms). That is why sample libraries pre-render many lengths instead of stretching live, and why "Time Machine Pro" modes cost so much CPU.</li>
+      <li><b>Quality vs speed.</b> Larger frames give cleaner sustained tones but smear transients more; smaller frames the reverse. Plugins offer "percussive / complex / tonal" modes which mostly set this one trade-off.</li>
+    </ul>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const samples = {}; const need = ['piano_phrase', 'violin_A4', 'orchestra_phrase', 'drum_loop'];
+  Promise.all(need.map(n => DAL.sample(n).then(x => { samples[n] = x; }))).then(() => { update1(); update2(); update3(); });
+
+  // ---- demo 1: resampling -----------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  let s1 = 'piano_phrase';
+  DAL.sampleSelect(c1, { label: 'sound', value: s1, include: need, onChange: n => { s1 = n; update1(); } });
+  const speed = DAL.slider(c1, { label: 'speed', min: 0.5, max: 2, step: 0.01, value: 0.75, fmt: v => v.toFixed(2) + '×', width: 220, onChange: update1 });
+  const render1 = () => samples[s1] && DAL.resample(samples[s1], 1 / speed.value);
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play resampled', render: render1 });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play original', primary: false, render: () => samples[s1] });
+  const w1 = DAL.canvas('#w1', { height: 150, draw: (ctx, w, h) => {
+    const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 2, cols: 10 }); const x = samples[s1]; if (!x) return;
+    const y = render1(); const L = Math.max(x.length, y.length);
+    const px = new Float32Array(L); px.set(x); const py = new Float32Array(L); py.set(y);
+    const top = { x: box.x, y: box.y, w: box.w, h: box.h / 2 - 2 }, bot = { x: box.x, y: box.y + box.h / 2 + 2, w: box.w, h: box.h / 2 - 2 };
+    DAL.drawWave(ctx, px, top, { color: DAL.color.in() }); DAL.drawWave(ctx, py, bot, { color: DAL.color.out() });
+    DAL.text(ctx, 'same time axis: ' + (L / SR).toFixed(1) + ' s', box.x + box.w - 6, box.y + 14, { align: 'right' });
+  } });
+  function update1() { w1.redraw(); p1.refresh(); const x = samples[s1]; if (!x) return; DAL.readout('#r1', `speed ${speed.value.toFixed(2)}× → length ${(x.length / SR).toFixed(2)} s → <b>${(x.length / SR / speed.value).toFixed(2)} s</b>, pitch ${speed.value >= 1 ? '+' : ''}<b>${(12 * Math.log2(speed.value)).toFixed(1)} semitones</b>   (both change together, always)`); }
+
+  // ---- demo 2: granular OLA ------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  let s2 = 'piano_phrase';
+  DAL.sampleSelect(c2, { label: 'sound', value: s2, include: need, onChange: n => { s2 = n; update2(); } });
+  const stretch2 = DAL.slider(c2, { label: 'stretch (length)', min: 0.5, max: 2, step: 0.01, value: 1.5, fmt: v => v.toFixed(2) + '×', width: 220, onChange: update2 });
+  const grainMs = DAL.slider(c2, { label: 'grain length', min: 10, max: 150, step: 1, value: 50, unit: 'ms', width: 180, onChange: update2 });
+  function granular(x, stretch, gMs) {
+    const G = Math.round(gMs / 1000 * SR), hop = Math.floor(G / 2), win = DAL.hann(G);
+    const outLen = Math.floor(x.length * stretch) + G, y = new Float32Array(outLen), norm = new Float32Array(outLen);
+    const nG = Math.floor((outLen - G) / hop);
+    for (let k = 0; k < nG; k++) {
+      const wp = k * hop, rp = Math.floor(k * hop / stretch); if (rp + G > x.length) break;
+      for (let i = 0; i < G; i++) { y[wp + i] += win[i] * x[rp + i]; norm[wp + i] += win[i]; }
+    }
+    for (let i = 0; i < outLen; i++) if (norm[i] > 1e-3) y[i] /= norm[i];
+    return y.subarray(0, Math.floor(x.length * stretch));
+  }
+  const render2 = () => samples[s2] && granular(samples[s2], stretch2.value, grainMs.value);
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play stretched', render: render2 });
+  const p2b = DAL.player(document.getElementById('p2'), { label: 'Play original', primary: false, render: () => samples[s2] });
+  const w2 = DAL.canvas('#w2', { height: 220, draw: (ctx, w, h) => {
+    const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; const x = samples[s2]; if (!x) return;
+    const st = stretch2.value, G = grainMs.value / 1000, hop = G / 2;
+    const top = { x: box.x, y: box.y, w: box.w, h: box.h / 2 - 12 }, bot = { x: box.x, y: box.y + box.h / 2 + 12, w: box.w, h: box.h / 2 - 12 };
+    DAL.drawGrid(ctx, top, { rows: 2, cols: 10 }); DAL.drawGrid(ctx, bot, { rows: 2, cols: 10 });
+    // show a 0.6 s excerpt of input time and the corresponding output span
+    const T = 0.6, t0 = Math.min(x.length / SR - T, 2.0);
+    const ex = x.subarray(Math.floor(t0 * SR), Math.floor((t0 + T) * SR));
+    DAL.drawWave(ctx, ex, top, { color: 'rgba(79,209,255,.45)' });
+    const y = render2(); const oy0 = t0 * st, oT = T * st;
+    DAL.drawWave(ctx, y.subarray(Math.floor(oy0 * SR), Math.floor((oy0 + oT) * SR)), bot, { color: 'rgba(255,179,71,.45)' });
+    // grains: output grain k at k*hop, reads from k*hop/st
+    const k0 = Math.ceil(oy0 / hop), k1 = Math.floor((oy0 + oT) / hop);
+    for (let k = k0; k <= k1; k++) {
+      const wp = k * hop, rp = wp / st;
+      const col = k % 2 ? DAL.color.in() : DAL.color.acc();
+      const draw = (b, start, span, color) => { ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.beginPath(); for (let i = 0; i <= 40; i++) { const t = start + G * i / 40; const px = b.x + (t - (b === top ? t0 : oy0)) / span * b.w; const py = b.y + b.h - (0.5 - 0.5 * Math.cos(2 * Math.PI * i / 40)) * b.h * 0.9; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); };
+      draw(top, rp, T, col); draw(bot, wp, oT, col);
+    }
+    DAL.text(ctx, 'input: grains read every ' + (hop * 1000 / st).toFixed(0) + ' ms', top.x + 6, top.y + 12); DAL.text(ctx, 'output: grains placed every ' + (hop * 1000).toFixed(0) + ' ms', bot.x + 6, bot.y + 12);
+  } });
+  function update2() { w2.redraw(); p2.refresh(); }
+
+  // ---- demo 3: phase vocoder --------------------------------------------------------------
+  function phaseVocoder(x, stretch) {
+    const N = 2048, Ha = 512, Hs = Math.max(1, Math.round(Ha * stretch)), win = DAL.hann(N), half = N / 2;
+    const nFrames = Math.max(1, Math.floor((x.length - N) / Ha));
+    const outLen = nFrames * Hs + N, y = new Float32Array(outLen), norm = new Float32Array(outLen);
+    const lastPhase = new Float64Array(half + 1), sumPhase = new Float64Array(half + 1);
+    const re = new Float64Array(N), im = new Float64Array(N), re2 = new Float64Array(N), im2 = new Float64Array(N);
+    const expct = 2 * Math.PI * Ha / N;
+    for (let f = 0; f < nFrames; f++) {
+      const off = f * Ha;
+      for (let i = 0; i < N; i++) { re[i] = x[off + i] * win[i]; im[i] = 0; }
+      DAL.fft(re, im);
+      for (let k = 0; k <= half; k++) {
+        const mag = Math.hypot(re[k], im[k]), ph = Math.atan2(im[k], re[k]);
+        let d = ph - lastPhase[k]; lastPhase[k] = ph;
+        d -= k * expct; d = d - 2 * Math.PI * Math.round(d / (2 * Math.PI));   // wrap to ±π
+        const trueFreq = k * 2 * Math.PI / N + d / Ha;                          // radians per sample
+        sumPhase[k] += trueFreq * Hs;
+        re2[k] = mag * Math.cos(sumPhase[k]); im2[k] = mag * Math.sin(sumPhase[k]);
+        if (k > 0 && k < half) { re2[N - k] = re2[k]; im2[N - k] = -im2[k]; }
+      }
+      DAL.ifft(re2, im2);
+      const wo = f * Hs;
+      for (let i = 0; i < N; i++) { y[wo + i] += re2[i] * win[i]; norm[wo + i] += win[i] * win[i]; }
+    }
+    for (let i = 0; i < outLen; i++) if (norm[i] > 1e-3) y[i] /= norm[i];
+    return y.subarray(0, Math.floor(x.length * stretch));
+  }
+  const c3 = document.getElementById('c3');
+  let s3 = 'piano_phrase', out3 = null;
+  DAL.sampleSelect(c3, { label: 'sound', value: s3, include: need, onChange: n => { s3 = n; out3 = null; update3(); } });
+  const stretch3 = DAL.slider(c3, { label: 'stretch (length)', min: 0.5, max: 2, step: 0.01, value: 1.5, fmt: v => v.toFixed(2) + '×', width: 220, onChange: () => { out3 = null; update3(); } });
+  const semis = DAL.slider(c3, { label: 'pitch shift', min: -12, max: 12, step: 1, value: 0, fmt: v => (v > 0 ? '+' : '') + v + ' semitones', width: 220, onChange: () => { out3 = null; update3(); } });
+  const render3 = () => {
+    if (!samples[s3]) return null;
+    if (!out3) { const t0 = performance.now(); const ratio = Math.pow(2, semis.value / 12); const st = phaseVocoder(samples[s3], stretch3.value * ratio); out3 = ratio === 1 ? st : DAL.resample(st, 1 / ratio); out3 = DAL.normalize(out3, DAL.peak(samples[s3])); out3.ms = performance.now() - t0; }
+    return out3;
+  };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play processed', render: render3 });
+  const p3b = DAL.player(document.getElementById('p3'), { label: 'Play original', primary: false, render: () => samples[s3] });
+  function spectrogram(canvas, get, title) {
+    return DAL.canvas(canvas, { height: 200, draw: (ctx, w, h) => {
+      const box = { x: 40, y: 8, w: w - 50, h: h - 30 }; const x = get(); if (!x) return;
+      const N = 1024, cols = Math.min(400, Math.floor(box.w / 2)), fmax = 8000, binMax = Math.floor(fmax / (SR / N)), rows = 80;
+      const cw = box.w / cols, rh = box.h / rows;
+      for (let c = 0; c < cols; c++) {
+        const off = Math.floor(c / cols * Math.max(0, x.length - N)); const db = DAL.spectrumDb(x, N, { offset: off });
+        for (let r = 0; r < rows; r++) {
+          const k0 = Math.floor(r / rows * binMax), k1 = Math.max(k0 + 1, Math.floor((r + 1) / rows * binMax)); let m = -120; for (let k = k0; k < k1; k++) m = Math.max(m, db[k]);
+          const v = DAL.clamp((m + 80) / 80, 0, 1);
+          ctx.fillStyle = `rgba(255,${Math.round(120 + 100 * v)},${Math.round(60 * v)},${v * v})`;
+          ctx.fillRect(box.x + c * cw, box.y + box.h - (r + 1) * rh, Math.ceil(cw), Math.ceil(rh));
+        }
+      }
+      [1000, 2000, 4000, 8000].forEach(f => DAL.text(ctx, DAL.fmt.hz(f), 4, box.y + box.h - f / fmax * box.h + 4, { mono: true, size: 9 }));
+      for (let i = 0; i <= 4; i++) DAL.text(ctx, (x.length / SR * i / 4).toFixed(1) + ' s', box.x + i / 4 * box.w, h - 6, { align: i === 0 ? 'left' : i === 4 ? 'right' : 'center' });
+      DAL.text(ctx, title, box.x + box.w - 6, box.y + 14, { align: 'right', color: '#fff' });
+    } });
+  }
+  const w3 = spectrogram('#w3', () => samples[s3], 'original');
+  const w4 = spectrogram('#w4', render3, 'processed');
+  function update3() {
+    w3.redraw(); w4.redraw(); p3.refresh(); const x = samples[s3]; if (!x) return; const y = render3();
+    DAL.readout('#r3', `length ${(x.length / SR).toFixed(2)} s → <b>${(y.length / SR).toFixed(2)} s</b>, pitch <b>${semis.value >= 0 ? '+' : ''}${semis.value} semitones</b>, independently.   frames: ${Math.floor((x.length - 2048) / 512).toLocaleString('en')} FFTs of 2048 points, computed in ${y.ms.toFixed(0)} ms`);
+  }
+})();
+</script>
+</body>
+</html>

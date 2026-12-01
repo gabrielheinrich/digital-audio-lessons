@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parametric EQ</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Parametric EQ: biquads in a row</h1>
+    <p class="lead">Every band of a parametric EQ is one small filter with <b>five numbers</b> and <b>four memory cells</b>: the last two inputs and the last two outputs. It is called a <b>biquad</b>. Frequency, Q and gain on the knob are translated into those five numbers; the audio never sees the knobs. A full EQ is simply several biquads one after the other.</p>
+  </header>
+
+  <section class="card">
+    <h2>One band</h2>
+    <p class="muted">Turn the knobs and watch the five coefficients change, and the curve they produce. The curve is the band's frequency response: how many dB each frequency is boosted or cut.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="240"></canvas>
+    <div class="legend"><span><i style="background:var(--out)"></i>response of this band</span><span><i style="background:var(--in)"></i>spectrum of the input (faint)</span><span><i style="background:var(--err)"></i>spectrum of the output (faint)</span></div>
+    <div class="readout" id="r1"></div>
+    <div class="formula">y[i] = b0·x[i] + b1·x[i−1] + b2·x[i−2] − a1·y[i−1] − a2·y[i−2]</div>
+    <h3>The stream, one sample at a time</h3>
+    <p class="muted">The same formula, watched in motion with the coefficients from the knobs above. The upper row is the input stream, the lower row the output stream. Each new output sample (white) is made from the current input sample, the two inputs before it, and the two outputs before it. Because it reuses its own past outputs, a single click keeps ringing long after the click is gone: that is the <b>recursion</b>, and it is what makes a biquad so cheap for what it does. Step through it.</p>
+    <div class="controls" id="c1s"></div>
+    <div class="btnrow" id="p1s"></div>
+    <canvas id="w1s" height="340"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>input x</span><span><i style="background:var(--out)"></i>output y</span><span><i style="background:#fff"></i>the sample being computed</span><span class="muted">bright = used in this step, dim = not yet / no longer needed</span></div>
+    <div class="readout" id="r1s"></div>
+    <pre class="code" data-title="pseudo-code: one biquad band">x1 = x2 = y1 = y2 = 0                 <span class="c"># four memory cells</span>
+for i in 0 .. numSamples:
+    y = b0·x[i] + b1·x1 + b2·x2 − a1·y1 − a2·y2
+    x2 = x1;  x1 = x[i]               <span class="c"># shift the memory</span>
+    y2 = y1;  y1 = y
+    out[i] = y</pre>
+    <p class="note real">The five coefficients come from textbook formulas (the "RBJ cookbook", used in nearly every plugin). When you move a knob, a plugin recomputes them, and good plugins fade from the old to the new coefficients over a few milliseconds so the audio does not click. Analog-modelled EQs add saturation and slightly different curve shapes, but underneath they are still biquads.</p>
+  </section>
+
+  <section class="card">
+    <h2>Four bands in series = a parametric EQ</h2>
+    <p class="muted">Low shelf, two peaks, high shelf. The audio goes through them one after the other; in dB the curves simply add up. Faint lines: each band on its own. Bold line: the total. Listen to the difference.</p>
+    <div class="blocks"><div class="blk in">input</div><span class="arr">→</span><div class="blk">band 1<small>low shelf</small></div><span class="arr">→</span><div class="blk">band 2<small>peak</small></div><span class="arr">→</span><div class="blk">band 3<small>peak</small></div><span class="arr">→</span><div class="blk">band 4<small>high shelf</small></div><span class="arr">→</span><div class="blk out">output</div></div>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="280"></canvas>
+    <div class="legend"><span><i style="background:var(--out)"></i>total response (the sum of the four)</span><span><i style="background:var(--in)"></i>input spectrum</span><span><i style="background:var(--err)"></i>output spectrum</span></div>
+    <div class="readout" id="r2"></div>
+    <pre class="code" data-title="pseudo-code: the whole EQ">for band in [lowShelf, peak1, peak2, highShelf]:
+    buffer = band.process(buffer)     <span class="c"># each band is the loop above, with its own five coefficients and four memory cells</span></pre>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: why two memory cells are enough, and what Q means <span class="lvl">optional</span></summary>
+    <p>A filter with one cell of memory (the one-pole from the <a href="15-filter.html">previous page</a>) can only slope down or up gently. With two cells it can <i>resonate</i>: the fed-back output can swing like a pendulum around one frequency. That is what a bell curve or a steep 12 dB/octave slope needs. <b>Q</b> is the sharpness of that resonance: the centre frequency divided by the width of the band. Q = 1 at 1 kHz is about 1 kHz wide (roughly 700 Hz to 1.4 kHz); Q = 10 is a 100 Hz wide notch. Need a steeper slope? Put two biquads in a row (24 dB/octave), which is exactly what "order" or "slope" settings do.</p>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: minimum phase, linear phase, and latency <span class="lvl">optional</span></summary>
+    <p>A biquad shifts the timing of different frequencies by slightly different amounts (phase shift). For a normal EQ this is inaudible and comes with zero latency. A <b>linear-phase</b> EQ avoids the shift by using a long FIR filter (thousands of taps) that is symmetric in time, which is only possible if it is allowed to look into the future: it must delay the signal by half its length, often 20–100 ms. That is the latency your DAW compensates (see <a href="12-streaming.html">plugin delay compensation</a>) and the reason linear-phase EQs can smear transients with "pre-ringing".</p>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: when the five numbers go wrong <span class="lvl">preview of the precision page</span></summary>
+    <p>Set the band above to a low-frequency filter, say 30 Hz, and look at a1 and a2: they are extremely close to −2 and +1. The filter's behaviour lives in the tiny difference between them. In 32-bit float the coefficients have about 7 significant digits, so a filter at 30 Hz at 96 kHz already loses precision, which shows up as wrong gain, noise or even instability. This is the main reason filters inside plugins are often computed in 64-bit even when the surrounding audio is 32-bit (more on the <a href="11-precision.html">headroom and precision</a> page).</p>
+    <div class="readout" id="r3"></div>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const toHz = v => 20 * Math.pow(1000, v), fromHz = f => Math.log(f / 20) / Math.log(1000);
+  let src = null, srcName = 'orchestra_phrase';
+  const SOUNDS = ['orchestra_phrase', 'piano_phrase', 'drum_loop', 'violin_A4', 'cello_C3', 'cymbal'];
+  const avgSpectrum = x => { const N = 4096, acc = new Float32Array(N / 2); let c = 0; for (let o = 2048; o + N < x.length && c < 16; o += 8192, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 16; } return acc; };
+  const responseBins = (coefList, bins = 1024) => { const db = new Float32Array(bins); for (let k = 0; k < bins; k++) { const f = Math.max(1, k / bins * SR / 2); let d = 0; coefList.forEach(c => d += DAL.biquadResponseDb(c, f, SR)); db[k] = d; } return db; };
+  const drawResponse = (ctx, box, coefList, color, lineWidth, fill) => DAL.drawSpectrum(ctx, responseBins(coefList), box, { dbMin: -24, dbMax: 24, dbStep: 12, color, lineWidth, fill, labels: false });
+  const drawFrame = (ctx, box) => { const db = new Float32Array(1024); DAL.drawSpectrum(ctx, db.fill(-99), box, { dbMin: -24, dbMax: 24, dbStep: 12, color: 'transparent' }); ctx.strokeStyle = '#3a4458'; const y0 = box.y + box.h / 2; ctx.beginPath(); ctx.moveTo(box.x, y0); ctx.lineTo(box.x + box.w, y0); ctx.stroke(); };
+  const drawInOut = (ctx, box, out) => { if (!src) return; DAL.drawSpectrum(ctx, avgSpectrum(src).map(v => (v + 60) * 0.5), box, { dbMin: -24, dbMax: 24, color: 'rgba(79,209,255,.35)', labels: false, lineWidth: 1 }); if (out) DAL.drawSpectrum(ctx, avgSpectrum(out).map(v => (v + 60) * 0.5), box, { dbMin: -24, dbMax: 24, color: 'rgba(255,95,162,.5)', labels: false, lineWidth: 1 }); };
+
+  // ---- 1. one band -----------------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  DAL.sampleSelect(c1, { label: 'sound', value: srcName, include: SOUNDS, onChange: n => { srcName = n; load(); } });
+  const type = DAL.select(c1, { label: 'type', value: 'peak', options: [{ value: 'peak', label: 'peak (bell)' }, { value: 'lowshelf', label: 'low shelf' }, { value: 'highshelf', label: 'high shelf' }, { value: 'lowpass', label: 'lowpass (12 dB/oct)' }, { value: 'highpass', label: 'highpass (12 dB/oct)' }, { value: 'notch', label: 'notch' }], onChange: update1 });
+  const freq = DAL.slider(c1, { label: 'frequency', min: 0, max: 1, step: 0.001, value: fromHz(1000), width: 220, fmt: v => DAL.fmt.hz(toHz(v)), onChange: update1 });
+  const Q = DAL.slider(c1, { label: 'Q (width)', min: 0.2, max: 10, step: 0.05, value: 1, width: 180, fmt: v => v.toFixed(2), onChange: update1 });
+  const gain = DAL.slider(c1, { label: 'gain', min: -24, max: 24, step: 0.5, value: 6, width: 180, fmt: v => DAL.fmt.db(v), onChange: update1 });
+  const coef1 = () => DAL.biquad(type.value, toHz(freq.value), Q.value, gain.value, SR);
+  const render1 = () => src ? DAL.biquadProcess(coef1(), src) : null;
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play with this band', loop: true, render: render1 });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  const w1 = DAL.canvas('#w1', { height: 240, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; drawFrame(ctx, box); drawInOut(ctx, box, src && render1()); drawResponse(ctx, box, [coef1()], DAL.color.out(), 3, true); } });
+  function update1() {
+    const c = coef1(); const g = ['lowpass', 'highpass', 'notch'].includes(type.value); gain.el.style.opacity = g ? .3 : 1;
+    w1.redraw(); p1.refresh(); if (typeof drawStream === 'function') drawStream();
+    DAL.readout('#r1', `${type.value} at ${DAL.fmt.hz(c.f0)}, Q ${c.Q.toFixed(2)}${g ? '' : ', ' + DAL.fmt.db(c.gainDb)}  →  the five numbers the audio actually meets:\nb0 = <b>${c.b0.toFixed(6)}</b>   b1 = <b>${c.b1.toFixed(6)}</b>   b2 = <b>${c.b2.toFixed(6)}</b>   a1 = <b>${c.a1.toFixed(6)}</b>   a2 = <b>${c.a2.toFixed(6)}</b>`);
+    DAL.readout('#r3', `current band: a1 = ${c.a1.toFixed(9)}, a2 = ${c.a2.toFixed(9)}   →  1 + a1 + a2 = <b>${(1 + c.a1 + c.a2).toExponential(3)}</b>  (this tiny number is what defines the filter near DC)\nin 32-bit float a1 is stored as ${Math.fround(c.a1)}, a2 as ${Math.fround(c.a2)}  →  rounding error ${Math.abs(Math.fround(c.a1) - c.a1).toExponential(2)}${Math.abs(Math.fround(c.a1) - c.a1) > 0.01 * Math.abs(1 + c.a1 + c.a2) ? '  <span class="err">← comparable to the filter\'s own defining difference</span>' : '  <span class="ok">← harmless at this frequency</span>'}`);
+  }
+
+  // ---- 1b. the stream, one sample at a time ------------------------------------------------
+  const c1s = document.getElementById('c1s'), p1s = document.getElementById('p1s');
+  const NS = 20; // samples in the stream
+  let stepN = -1, autoTimer = null;
+  const sigKind = DAL.buttons(c1s, { label: 'input', value: 'impulse', options: [{ value: 'impulse', label: 'one click (impulse)' }, { value: 'step', label: 'a step (silence → constant)' }, { value: 'sound', label: 'the sound above' }], onChange: () => { stepN = -1; stopAuto(); drawStream(); } });
+  const streamIn = () => {
+    const x = new Float32Array(NS);
+    if (sigKind.value === 'impulse') x[2] = 1;
+    else if (sigKind.value === 'step') { for (let i = 2; i < NS; i++) x[i] = 0.8; }
+    else if (src) { const o = Math.floor(src.length * 0.21); let pk = 0; for (let i = 0; i < NS; i++) pk = Math.max(pk, Math.abs(src[o + i])); for (let i = 0; i < NS; i++) x[i] = src[o + i] / (pk || 1) * 0.9; }
+    return x;
+  };
+  const streamOut = x => DAL.biquadProcess(coef1(), x);
+  const stepBtn = DAL.button(p1s, 'Step ▸', () => { stopAuto(); stepN = Math.min(NS - 1, stepN + 1); drawStream(); }, 'primary');
+  const autoBtn = DAL.button(p1s, 'Auto-play', () => { if (autoTimer) { stopAuto(); return; } autoBtn.textContent = 'Pause'; autoTimer = setInterval(() => { if (stepN >= NS - 1) { stopAuto(); return; } stepN++; drawStream(); }, 650); });
+  DAL.button(p1s, 'Reset', () => { stopAuto(); stepN = -1; drawStream(); });
+  function stopAuto() { if (autoTimer) clearInterval(autoTimer); autoTimer = null; autoBtn.textContent = 'Auto-play'; }
+  const w1s = DAL.canvas('#w1s', { height: 340, draw: (ctx, w, h) => {
+    const x = streamIn(), y = streamOut(x), c = coef1();
+    const n = stepN, left = 60, right = 20;
+    const colW = (w - left - right) / NS, fx = k => left + (k + 0.5) * colW;
+    const rowIn = { y: 14, h: 120 }, rowOut = { y: 170, h: 120 };
+    const rangeIn = 1.1 * Math.max(0.1, ...Array.from(x, Math.abs)), rangeOut = 1.1 * Math.max(0.1, ...Array.from(y, Math.abs));
+    const fyIn = v => rowIn.y + rowIn.h / 2 - v / rangeIn * rowIn.h / 2, fyOut = v => rowOut.y + rowOut.h / 2 - v / rangeOut * rowOut.h / 2;
+    [rowIn, rowOut].forEach(r => { ctx.fillStyle = '#131821'; ctx.fillRect(left, r.y, w - left - right, r.h); ctx.strokeStyle = '#3a4458'; ctx.beginPath(); ctx.moveTo(left, r.y + r.h / 2 + .5); ctx.lineTo(w - right, r.y + r.h / 2 + .5); ctx.stroke(); });
+    DAL.text(ctx, 'input x', 6, rowIn.y + rowIn.h / 2 + 4, { color: DAL.color.in(), size: 12 });
+    DAL.text(ctx, 'output y', 6, rowOut.y + rowOut.h / 2 + 4, { color: DAL.color.out(), size: 12 });
+    // column highlight for the five samples in use
+    if (n >= 0) { ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.fillRect(fx(n - 2) - colW / 2, rowIn.y, colW * 3, rowOut.y + rowOut.h - rowIn.y); }
+    const stem = (k, v, fy, base, color, used, big) => {
+      ctx.globalAlpha = n < 0 ? 1 : used ? 1 : 0.28; ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = used ? 2.5 : 1.2;
+      ctx.beginPath(); ctx.moveTo(fx(k), base); ctx.lineTo(fx(k), fy(v)); ctx.stroke();
+      ctx.beginPath(); ctx.arc(fx(k), fy(v), big ? 7 : used ? 5 : 3, 0, 7); ctx.fill();
+      if (big) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    };
+    for (let k = 0; k < NS; k++) stem(k, x[k], fyIn, rowIn.y + rowIn.h / 2, DAL.color.in(), n >= 0 && k <= n && k >= n - 2, false);
+    for (let k = 0; k < NS; k++) { if (n >= 0 && k > n) continue; stem(k, y[k], fyOut, rowOut.y + rowOut.h / 2, k === n ? '#fff' : DAL.color.out(), n >= 0 && k < n && k >= n - 2, k === n); }
+    // labels + arrows into y[n]
+    if (n >= 0) {
+      const tx = fx(n), ty = fyOut(y[n]);
+      const tag = (k, text, fy, v, color, lvl) => { if (k < 0) return; DAL.text(ctx, text, fx(k), fy(v) + (v >= 0 ? -10 - 12 * lvl : 16 + 12 * lvl), { align: 'center', color, size: 11, mono: true }); ctx.strokeStyle = color; ctx.globalAlpha = .55; ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(fx(k), fy(v)); ctx.lineTo(tx, ty); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; };
+      tag(n, 'b0·x[' + n + ']', fyIn, x[n], DAL.color.in(), 0); tag(n - 1, 'b1·x[' + (n - 1) + ']', fyIn, x[n - 1], DAL.color.in(), 1); tag(n - 2, 'b2·x[' + (n - 2) + ']', fyIn, x[n - 2], DAL.color.in(), 2);
+      tag(n - 1, '−a1·y[' + (n - 1) + ']', fyOut, y[n - 1], DAL.color.out(), 0); tag(n - 2, '−a2·y[' + (n - 2) + ']', fyOut, y[n - 2], DAL.color.out(), 1);
+      DAL.text(ctx, 'y[' + n + '] = ' + y[n].toFixed(4), tx, ty + (y[n] >= 0 ? 20 : -14), { align: 'center', color: '#fff', size: 12, mono: true });
+    }
+    // memory cells
+    const cells = n < 0 ? ['x1 = 0', 'x2 = 0', 'y1 = 0', 'y2 = 0'] : ['x1 = ' + (x[n - 1] || 0).toFixed(3), 'x2 = ' + (x[n - 2] || 0).toFixed(3), 'y1 = ' + (y[n - 1] || 0).toFixed(3), 'y2 = ' + (y[n - 2] || 0).toFixed(3)];
+    DAL.text(ctx, 'memory cells before this step:   ' + cells.join('    '), left, h - 22, { mono: true, size: 11 });
+    if (n >= 0) DAL.text(ctx, 'after the step the memory shifts:   x2 ← x1,  x1 ← x[' + n + '],  y2 ← y1,  y1 ← y[' + n + ']', left, h - 8, { mono: true, size: 11 });
+    DAL.text(ctx, n < 0 ? 'press Step to compute y[0]' : 'step ' + (n + 1) + ' of ' + NS, w - right, rowIn.y - 2, { align: 'right', size: 11 });
+    // readout
+    const f = v => (v < 0 ? '−' : '') + Math.abs(v).toFixed(4);
+    if (n < 0) DAL.readout('#r1s', 'Press Step. Each step computes one output sample from five numbers: x[i], x[i−1], x[i−2] from the input stream and y[i−1], y[i−2] from the output stream. Missing values before the start count as 0.');
+    else {
+      const x1 = x[n - 1] || 0, x2 = x[n - 2] || 0, y1 = y[n - 1] || 0, y2 = y[n - 2] || 0;
+      DAL.readout('#r1s', `y[${n}] = b0·x[${n}] + b1·x[${n - 1}] + b2·x[${n - 2}] − a1·y[${n - 1}] − a2·y[${n - 2}]\n     = ${f(c.b0)}·${f(x[n])} + ${f(c.b1)}·${f(x1)} + ${f(c.b2)}·${f(x2)} − ${f(c.a1)}·${f(y1)} − ${f(c.a2)}·${f(y2)}\n     = ${f(c.b0 * x[n])} ${c.b1 * x1 < 0 ? '−' : '+'} ${f(Math.abs(c.b1 * x1))} ${c.b2 * x2 < 0 ? '−' : '+'} ${f(Math.abs(c.b2 * x2))} ${-c.a1 * y1 < 0 ? '−' : '+'} ${f(Math.abs(c.a1 * y1))} ${-c.a2 * y2 < 0 ? '−' : '+'} ${f(Math.abs(c.a2 * y2))} = <b>${f(y[n])}</b>${sigKind.value === 'impulse' && n > 2 && Math.abs(x[n]) === 0 ? '   <span class="out">← the input is already 0 again; the output lives on only through y[i−1] and y[i−2]</span>' : ''}`);
+    }
+  } });
+  function drawStream() { w1s.redraw(); }
+
+  // ---- 2. four bands ----------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const BANDS = [
+    { name: 'low shelf', type: 'lowshelf', f: 120, q: 0.7, g: 3, color: '#7ee787' },
+    { name: 'peak 1', type: 'peak', f: 400, q: 1.5, g: -4, color: '#a78bfa' },
+    { name: 'peak 2', type: 'peak', f: 2500, q: 1, g: 3, color: '#f9e2af' },
+    { name: 'high shelf', type: 'highshelf', f: 8000, q: 0.7, g: 2, color: '#4fd1ff' },
+  ];
+  BANDS.forEach(b => {
+    const wrap = DAL.h('div', { class: 'controls', style: 'gap:10px 14px; border-left:3px solid ' + b.color + '; padding-left:10px; margin:4px 0' });
+    wrap.appendChild(DAL.h('div', { class: 'muted small', style: 'min-width:80px; align-self:center' }, b.name));
+    b.fs = DAL.slider(wrap, { label: 'frequency', min: 0, max: 1, step: 0.001, value: fromHz(b.f), width: 170, fmt: v => DAL.fmt.hz(toHz(v)), onChange: update2 });
+    b.qs = DAL.slider(wrap, { label: 'Q', min: 0.2, max: 8, step: 0.05, value: b.q, width: 120, fmt: v => v.toFixed(2), onChange: update2 });
+    b.gs = DAL.slider(wrap, { label: 'gain', min: -18, max: 18, step: 0.5, value: b.g, width: 150, fmt: v => DAL.fmt.db(v), onChange: update2 });
+    c2.appendChild(wrap);
+  });
+  DAL.button(c2, 'reset bands to flat', () => { BANDS.forEach(b => b.gs.set(0)); update2(); });
+  const coefs2 = () => BANDS.map(b => DAL.biquad(b.type, toHz(b.fs.value), b.qs.value, b.gs.value, SR));
+  const render2 = () => { if (!src) return null; let y = src; coefs2().forEach(c => { y = DAL.biquadProcess(c, y); }); return y; };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play through the EQ', loop: true, render: render2 });
+  const p2b = DAL.player(document.getElementById('p2'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  const w2 = DAL.canvas('#w2', { height: 280, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; drawFrame(ctx, box); drawInOut(ctx, box, src && render2()); const cs = coefs2(); cs.forEach((c, i) => drawResponse(ctx, box, [c], BANDS[i].color, 1.2, false)); drawResponse(ctx, box, cs, DAL.color.out(), 3, true); } });
+  function update2() { w2.redraw(); p2.refresh(); const cs = coefs2(); DAL.readout('#r2', cs.map((c, i) => `${BANDS[i].name.padEnd(10)} ${DAL.fmt.hz(c.f0).padStart(9)}  Q ${c.Q.toFixed(2)}  ${DAL.fmt.db(c.gainDb).padStart(8)}   b0 ${c.b0.toFixed(4)}  b1 ${c.b1.toFixed(4)}  b2 ${c.b2.toFixed(4)}  a1 ${c.a1.toFixed(4)}  a2 ${c.a2.toFixed(4)}`).join('\n') + `\n→ 20 numbers and 16 memory cells. That is the whole EQ; at ${SR / 1000} kHz it costs about ${(4 * 5 * SR / 1e6).toFixed(1)} million multiplications per second per channel.`); }
+
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.5); update1(); update2(); }); }
+  load();
+})();
+</script>
+</body>
+</html>

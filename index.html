@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digital Audio for Composers</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Digital Audio for Composers</h1>
+    <p class="lead">What actually happens to your music once it is numbers. Every page is a small interactive demo you can hear. Nothing here needs a programming background: block diagrams and one formula at a time. Pseudo-code can be shown with the <kbd>C</kbd> key for the curious.</p>
+  </header>
+
+  <section class="card">
+    <h2>Lesson 1 · 60 minutes <span class="tag">today</span></h2>
+    <p class="muted">From sound in the air to numbers in a file, plus MIDI and one DAW question: why do dropouts happen? Suggested minutes are per page.</p>
+    <div class="lesson-path" id="path1"></div>
+  </section>
+
+  <section class="card">
+    <h2>Lesson 2 · Inside the DAW</h2>
+    <p class="muted">Threads, cores, precision, sample streaming. Deeper material that we skip today.</p>
+    <div class="lesson-path" id="path2"></div>
+  </section>
+
+  <section class="card">
+    <h2>Lesson 3+ · Effects, one at a time</h2>
+    <p class="muted">Each effect shown as what it does to the numbers: the simplest working version, and a note on what a real plugin adds.</p>
+    <div class="lesson-path" id="path3"></div>
+  </section>
+
+  <section class="card">
+    <h2>How to use this site</h2>
+    <ul>
+      <li>Press <kbd>→</kbd> and <kbd>←</kbd> to move between pages, <kbd>S</kbd> to hide the sidebar while presenting, <kbd>C</kbd> to show the pseudo-code blocks.</li>
+      <li>Dashed boxes marked <b>deeper</b> are optional detail. Skip them in the lesson, read them later.</li>
+      <li>Every demo renders audio in your browser from a handful of embedded orchestral samples. The samples are from the <a href="https://github.com/sgossner/VSCO-2-CE">VSCO 2 Community Edition</a> (public domain, CC0).</li>
+      <li>Color code throughout: <span style="color:var(--in)">■ cyan = input / original signal</span>, <span style="color:var(--out)">■ amber = output / processed</span>, <span style="color:var(--err)">■ pink = error, noise, or a warning</span>.</li>
+    </ul>
+  </section>
+</main>
+<script src="js/common.js"></script>
+<script>
+  (function () {
+    const fill = (id, part) => {
+      const items = DAL.PAGES[part].items;
+      const base = DAL.PAGES.slice(0, part).reduce((n, p) => n + p.items.length, 0);
+      document.getElementById(id).innerHTML = items.map((it, i) =>
+        `<a href="${it.file}">${it.min ? `<span class="min">~${it.min} min</span>` : ''}<span class="n">${base + i + 1}</span><b>${it.title}</b><span>${it.sub}</span></a>`).join('');
+    };
+    fill('path1', 0); fill('path2', 1); fill('path3', 2);
+    // today's lesson also includes page 9
+    const p9 = DAL.PAGES[1].items[0];
+    document.getElementById('path1').insertAdjacentHTML('beforeend', `<a href="${p9.file}"><span class="min">~${p9.min} min</span><span class="n">9</span><b>${p9.title}</b><span>${p9.sub}</span></a>`);
+  })();
+</script>
+</body>
+</html>

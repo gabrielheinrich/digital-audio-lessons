@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audio in memory and files</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Audio in memory and in files</h1>
+    <p class="lead">A WAV file is nothing mysterious: a short label saying "I am audio, here is my sample rate and bit depth", followed by the samples, one after the other, as bytes. Below is a <b>real</b> WAV file, 0.1 seconds of the violin, byte by byte.</p>
+  </header>
+
+  <section class="card">
+    <h2>A real WAV file, byte by byte</h2>
+    <p class="muted">Every pair of hex digits is one byte. The first 44 bytes are the header. Hover over the colored fields to see what they mean; hover over a sample to see which dot it is in the waveform.</p>
+    <div class="row">
+      <div class="col">
+        <div class="hex" id="hex"></div>
+      </div>
+      <div class="col-narrow" style="flex-basis:360px">
+        <table id="fields"></table>
+      </div>
+    </div>
+    <canvas id="w1" height="170"></canvas>
+    <div class="readout" id="r1">hover a sample above</div>
+    <p class="note">Each 16-bit sample is two bytes, <b>little-endian</b>: the low byte comes first. <span class="mono">1A F3</span> on disk means the number <span class="mono">0xF31A</span>, which as a signed 16-bit integer is −3302, which is −3302 / 32768 = −0.1008 of full scale. Your DAW does this conversion for every sample when it loads the file, and the reverse when it exports.</p>
+  </section>
+
+  <section class="card">
+    <h2>In the file vs in the DAW</h2>
+    <div class="row">
+      <div class="col">
+        <h3>In the file: interleaved integers</h3>
+        <p>Stereo files alternate left and right: <b>L0 R0 L1 R1 L2 R2 …</b> One L+R pair is called a <b>frame</b>. Bytes are as small as the format allows (2 or 3 per sample).</p>
+        <div class="blocks" id="inter"></div>
+      </div>
+      <div class="col">
+        <h3>In RAM while playing: separate float arrays</h3>
+        <p>The DAW unpacks the file into one array per channel, as 32-bit floats between −1.0 and 1.0 (or 64-bit doubles). Plugins receive pointers to these arrays, one block at a time. That is the whole interface between a DAW and a plugin: "here are 512 floats for the left channel, 512 for the right, give me 512 back".</p>
+        <div class="blocks" id="planar"></div>
+      </div>
+    </div>
+    <pre class="code" data-title="what a plugin sees">process(float** channels, int numChannels, int numSamples):
+    for ch in 0 .. numChannels:
+        for i in 0 .. numSamples:
+            channels[ch][i] = doSomething(channels[ch][i])   <span class="c"># in place, block by block</span></pre>
+  </section>
+
+  <section class="card">
+    <h2>How big does it get? Sample rate × bit depth × channels</h2>
+    <div class="controls" id="c3"></div>
+    <div class="readout" id="r3"></div>
+    <div class="formula">bytes per second = sample rate × (bits / 8) × channels &nbsp;&nbsp;&nbsp; bit rate = sample rate × bits × channels</div>
+    <p class="note"><b>Three words that get mixed up:</b> <b>sample rate</b> (samples per second, 48 000), <b>bit depth</b> (bits per sample, 24), <b>bit rate</b> (bits per second of the whole stream, 2 304 000 = 2 304 kbit/s). MP3 and AAC quote only the bit rate (128 or 320 kbit/s) because they throw away whatever does not fit: their "bit depth" is not a fixed number.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: formats, containers and codecs <span class="lvl">optional</span></summary>
+    <table>
+      <tr><th>Format</th><th>What it is</th><th>Notes</th></tr>
+      <tr><td class="mono">WAV</td><td>container, usually raw PCM integers or floats</td><td>The file above. Little-endian. 4 GB limit (RF64 / Wave64 extend it). Broadcast WAV adds timecode and metadata.</td></tr>
+      <tr><td class="mono">AIFF</td><td>Apple's equivalent</td><td>Big-endian (high byte first). Otherwise the same idea.</td></tr>
+      <tr><td class="mono">FLAC / ALAC</td><td>lossless compression</td><td>Same samples, roughly half the size, like a zip for audio. Decodes to exactly the original numbers.</td></tr>
+      <tr><td class="mono">MP3 / AAC / Opus</td><td>lossy compression</td><td>A model of hearing decides what you will not notice and throws it away. Not bytes of samples anymore: packets of frequency-domain data. Never a master format.</td></tr>
+    </table>
+    <p>24-bit samples are 3 bytes in the file, but no CPU has a 3-byte number type, so DAWs unpack them into 32-bit integers or floats immediately. "32-bit float WAV" is also common: 4 bytes per sample, exactly the numbers the DAW had in memory, no rounding and no clipping on export.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const u8 = DAL.sampleBytes('wav_snippet');
+  const dv = new DataView(u8.buffer);
+  const ascii = (o, n) => String.fromCharCode(...u8.subarray(o, o + n));
+  const FIELDS = [
+    { o: 0, n: 4, c: 0, name: '"RIFF"', val: ascii(0, 4), desc: 'file type marker' },
+    { o: 4, n: 4, c: 1, name: 'file size − 8', val: dv.getUint32(4, true) + ' bytes', desc: '32-bit little-endian' },
+    { o: 8, n: 4, c: 0, name: '"WAVE"', val: ascii(8, 4), desc: 'it is audio' },
+    { o: 12, n: 4, c: 2, name: '"fmt "', val: ascii(12, 4), desc: 'format chunk starts' },
+    { o: 16, n: 4, c: 1, name: 'fmt chunk size', val: dv.getUint32(16, true), desc: '' },
+    { o: 20, n: 2, c: 3, name: 'format', val: dv.getUint16(20, true) + ' = PCM integer', desc: '3 would mean float' },
+    { o: 22, n: 2, c: 3, name: 'channels', val: dv.getUint16(22, true), desc: 'mono' },
+    { o: 24, n: 4, c: 4, name: 'sample rate', val: dv.getUint32(24, true) + ' Hz', desc: '' },
+    { o: 28, n: 4, c: 1, name: 'bytes per second', val: dv.getUint32(28, true), desc: '= 44100 × 2 × 1' },
+    { o: 32, n: 2, c: 3, name: 'bytes per frame', val: dv.getUint16(32, true), desc: 'all channels of one sample' },
+    { o: 34, n: 2, c: 5, name: 'bits per sample', val: dv.getUint16(34, true), desc: '' },
+    { o: 36, n: 4, c: 2, name: '"data"', val: ascii(36, 4), desc: 'samples start after this' },
+    { o: 40, n: 4, c: 1, name: 'data size', val: dv.getUint32(40, true) + ' bytes', desc: '= ' + (dv.getUint32(40, true) / 2) + ' samples' },
+  ];
+  const NSAMP = 32, start = 44;
+  const samples = []; for (let i = 0; i < NSAMP; i++) samples.push(dv.getInt16(start + 2 * i, true));
+  // hex dump
+  let html = '';
+  const total = start + NSAMP * 2;
+  for (let o = 0; o < total; o += 16) {
+    html += `<span class="off">${DAL.fmt.hex(o, 4)}</span>`;
+    for (let i = o; i < Math.min(o + 16, total); i++) {
+      let cls = '', title = '', data = '';
+      const f = FIELDS.find(f => i >= f.o && i < f.o + f.n);
+      if (f) { cls = 'h' + f.c; title = f.name + ' = ' + f.val; data = `data-field="${FIELDS.indexOf(f)}"`; }
+      else { const k = Math.floor((i - start) / 2); cls = 'h' + (k % 2 ? 1 : 0); title = 'sample ' + k; data = `data-sample="${k}"`; }
+      html += `<span class="${cls}" title="${title}" ${data}>${DAL.fmt.hex(u8[i])}</span>`;
+    }
+    html += '<br>';
+  }
+  document.getElementById('hex').innerHTML = html;
+  document.getElementById('fields').innerHTML = '<tr><th>bytes</th><th>field</th><th>value</th></tr>' + FIELDS.map((f, i) => `<tr data-field="${i}"><td class="mono"><span class="hex"><span class="h${f.c}">${f.o}–${f.o + f.n - 1}</span></span></td><td>${f.name}</td><td class="mono">${f.val} <span class="muted small">${f.desc}</span></td></tr>`).join('') + `<tr><td class="mono">44…</td><td>samples</td><td class="mono">2 bytes each, alternating colors</td></tr>`;
+  let hl = -1;
+  const w1 = DAL.canvas('#w1', { height: 170, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: NSAMP });
+    const f = Float32Array.from(samples, v => v / 32768); const r = Math.max(0.05, DAL.peak(f) * 1.2);
+    DAL.drawWave(ctx, f, box, { min: -r, max: r, stems: true, dots: true, color: DAL.color.in(), centerDots: true });
+    if (hl >= 0) { ctx.fillStyle = DAL.color.out(); const x = box.x + (hl + .5) / NSAMP * box.w, y = box.y + box.h / 2 - f[hl] / r * box.h / 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 7); ctx.fill(); }
+    DAL.text(ctx, 'the first ' + NSAMP + ' samples of the file', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  document.getElementById('hex').addEventListener('mouseover', e => {
+    const t = e.target;
+    document.querySelectorAll('.hex .hl, #fields tr.hl').forEach(x => x.classList.remove('hl'));
+    if (t.dataset.sample != null) {
+      const k = +t.dataset.sample; hl = k; w1.redraw();
+      document.querySelectorAll(`[data-sample="${k}"]`).forEach(x => x.classList.add('hl'));
+      const lo = u8[start + 2 * k], hi = u8[start + 2 * k + 1], v = samples[k];
+      DAL.readout('#r1', `sample ${k}: bytes on disk <span class="in">${DAL.fmt.hex(lo)} ${DAL.fmt.hex(hi)}</span> → swap (little-endian) → 0x${DAL.fmt.hex(hi)}${DAL.fmt.hex(lo)} = ${DAL.fmt.bin((v & 0xffff), 16).replace(/(.{4})/g, '$1 ').trim()}\n→ signed 16-bit integer <b>${v}</b> → ÷ 32768 → float <b>${(v / 32768).toFixed(5)}</b>`);
+    } else if (t.dataset.field != null) {
+      document.querySelectorAll(`[data-field="${t.dataset.field}"]`).forEach(x => x.classList.add('hl'));
+      const f = FIELDS[+t.dataset.field];
+      DAL.readout('#r1', `bytes ${f.o}–${f.o + f.n - 1}: <span class="in">${DAL.fmt.hexBytes(u8.subarray(f.o, f.o + f.n))}</span> → <b>${f.name}</b> = ${f.val}  ${f.desc}`);
+    }
+  });
+  // interleaved vs planar
+  const L = ['L0', 'L1', 'L2', 'L3'], R = ['R0', 'R1', 'R2', 'R3'];
+  document.getElementById('inter').innerHTML = L.flatMap((l, i) => [`<div class="blk in">${l}<small>2 bytes</small></div>`, `<div class="blk out">${R[i]}<small>2 bytes</small></div>`]).join('') + '<div class="blk">…</div>';
+  document.getElementById('planar').innerHTML = '<div style="width:100%"><div class="blocks">' + L.map(l => `<div class="blk in">${l}<small>float</small></div>`).join('') + '<div class="blk">… 512</div></div><div class="blocks">' + R.map(r => `<div class="blk out">${r}<small>float</small></div>`).join('') + '<div class="blk">… 512</div></div></div>';
+  // calculator
+  const c3 = document.getElementById('c3');
+  const sr = DAL.select(c3, { label: 'sample rate', value: 48000, options: [{ value: 44100, label: '44 100 Hz' }, { value: 48000, label: '48 000 Hz' }, { value: 96000, label: '96 000 Hz' }, { value: 192000, label: '192 000 Hz' }], onChange: calc });
+  const bits = DAL.select(c3, { label: 'bit depth', value: 24, options: [{ value: 16, label: '16 bit' }, { value: 24, label: '24 bit' }, { value: 32, label: '32 bit float' }], onChange: calc });
+  const ch = DAL.select(c3, { label: 'channels', value: 2, options: [{ value: 1, label: '1 (mono)' }, { value: 2, label: '2 (stereo)' }, { value: 6, label: '6 (5.1)' }, { value: 12, label: '12 (7.1.4 Atmos bed)' }], onChange: calc });
+  const mins = DAL.slider(c3, { label: 'duration', min: 1, max: 120, step: 1, value: 3, unit: 'min', width: 200, onChange: calc });
+  function calc() {
+    const bps = sr.value * bits.value / 8 * ch.value, bitrate = sr.value * bits.value * ch.value, total = bps * mins.value * 60;
+    DAL.readout('#r3', `${(+sr.value).toLocaleString('en')} samples/s × ${bits.value / 8} bytes × ${ch.value} channels = <b>${bps.toLocaleString('en')} bytes per second</b>  (bit rate <b>${(bitrate / 1000).toLocaleString('en')} kbit/s</b>)\n${mins.value} minutes → <b>${DAL.fmt.bytes(total)}</b>      for comparison: MP3 at 320 kbit/s → ${DAL.fmt.bytes(320000 / 8 * mins.value * 60)},  a MIDI file of the same music → maybe 50 kB`);
+  }
+  calc();
+})();
+</script>
+</body>
+</html>

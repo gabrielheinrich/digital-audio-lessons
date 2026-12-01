@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Back to sound (D/A)</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Back to sound: the D/A converter</h1>
+    <p class="lead">On the way out, the digital-to-analog converter turns the list of numbers back into a smooth voltage for the amplifier. The common picture of this is a staircase. <b>It is not a staircase.</b> A real converter produces the one smooth wave that passes through all the dots, and if the original stayed below Nyquist, that wave is the original.</p>
+  </header>
+
+  <section class="card">
+    <h2>Three ways to connect the dots</h2>
+    <p class="muted">A tone sampled at a low rate, then rebuilt three ways. Look at the waveform and at the spectrum: the staircase and the straight lines add content that was never there (the extra peaks above Nyquist). The band-limited version adds nothing. Listen to all three.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="230"></canvas>
+    <canvas id="w2" height="190"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original wave</span><span><i style="background:var(--out)"></i>rebuilt from the samples</span><span><i style="background:var(--err)"></i>Nyquist</span></div>
+    <div class="readout" id="r1"></div>
+  </section>
+
+  <section class="card">
+    <h2>Every sample is a little ripple</h2>
+    <p class="muted">Here is what the converter (or rather, its reconstruction filter) really does: each sample becomes a smooth ripple shaped like <span class="mono">sin(x)/x</span>, called a sinc. The ripples are added together. Each sinc is exactly zero at every other sample's position, so the sum still passes through every dot, and in between the dots it bends in the only way that contains no frequency above Nyquist.</p>
+    <div class="controls" id="c2"></div>
+    <canvas id="w3" height="260"></canvas>
+    <div class="legend"><span><i style="background:rgba(255,179,71,.5)"></i>one ripple per sample</span><span><i style="background:var(--out)"></i>their sum</span><span><i style="background:var(--in)"></i>the original wave</span><span class="muted">(the sum drifts at the edges only because the samples outside the picture are missing)</span></div>
+  </section>
+
+  <section class="card">
+    <h2>The whole chain</h2>
+    <div class="blocks">
+      <div class="blk in">microphone<small>pressure → voltage</small></div><span class="arr">→</span>
+      <div class="blk">preamp<small>gain</small></div><span class="arr">→</span>
+      <div class="blk">anti-alias filter<small>cut above sr/2</small></div><span class="arr">→</span>
+      <div class="blk hi">A/D converter<small>sample + quantize</small></div><span class="arr">→</span>
+      <div class="blk">numbers<small>DAW, plugins, files</small></div><span class="arr">→</span>
+      <div class="blk hi">D/A converter<small>numbers → steps</small></div><span class="arr">→</span>
+      <div class="blk">reconstruction filter<small>steps → smooth</small></div><span class="arr">→</span>
+      <div class="blk out">amp &amp; speaker<small>voltage → pressure</small></div>
+    </div>
+    <p>Everything between the two converters is arithmetic on a list of numbers. That is the part the rest of this course is about. The two converters and their filters are the only places where "analog" and "digital" meet, and they are the only places where the sample rate and the bit depth are fixed facts rather than choices.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: how modern converters cheat (oversampling, 1-bit, true peak) <span class="lvl">optional</span></summary>
+    <p>A sharp analog filter right at 20 kHz is expensive and would smear transients. So converters first raise the sample rate digitally by 8× or more (which is easy and precise), produce the staircase at that very high rate where the steps are tiny, and then only need a gentle analog filter. Most modern chips go further and run a <b>1-bit</b> stream at several MHz (sigma-delta modulation): the "bit depth" of the chip is 1, and the 24 bits emerge from averaging.</p>
+    <p><b>Intersample peaks:</b> because the real wave bends between the dots, it can be <i>higher</i> than any dot. A file whose samples never exceed 0 dBFS can still make the converter clip by up to about 3 dB on sharp, bright material. That is what "true peak" meters measure, and why delivery specs ask for −1 dBTP.</p>
+    <p><b>Why does my DAW draw stairs or lines then?</b> Because it is a drawing, not the audio. Zoomed in, DAWs draw dots, stairs or straight lines because that is cheap to draw. The converter does not look at the picture.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const OUT = 48000;
+  const c1 = document.getElementById('c1');
+  const f1 = DAL.slider(c1, { label: 'tone frequency', min: 100, max: 3500, step: 10, value: 1000, width: 220, unit: 'Hz', onChange: update });
+  const sr = DAL.buttons(c1, { label: 'sample rate', value: 8000, options: [{ value: 4000, label: '4 000' }, { value: 8000, label: '8 000' }, { value: 16000, label: '16 000' }], onChange: update });
+  const mode = DAL.buttons(c1, { label: 'rebuild with', value: 'hold', options: [{ value: 'hold', label: 'staircase (hold each value)' }, { value: 'linear', label: 'straight lines' }, { value: 'sinc', label: 'band-limited (real D/A)' }], onChange: update });
+  const sampled = () => DAL.sine(f1.value, Math.round(1.5 * sr.value), sr.value, 0.5);
+  const rebuild = () => { const x = sampled(), s = +sr.value; return mode.value === 'hold' ? DAL.holdResample(x, s, OUT) : mode.value === 'linear' ? DAL.linearResample(x, s, OUT) : DAL.sincResample(x, s, OUT); };
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play the rebuilt tone', loop: true, sr: OUT, render: rebuild });
+  const w1 = DAL.canvas('#w1', { height: 230, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 10, w: w - 20, h: h - 36 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 1 });
+    const f = f1.value, s = +sr.value, W = Math.max(16 / s, 2.5 / f);
+    DAL.drawCurve(ctx, t => 0.5 * Math.sin(2 * Math.PI * f * t), box, { xmin: 0, xmax: W, color: DAL.color.in(), lineWidth: 1.5 });
+    const y = rebuild(); const n = Math.round(W * OUT);
+    DAL.drawWave(ctx, y.subarray(0, n), box, { color: DAL.color.out(), lineWidth: 2.5 });
+    ctx.fillStyle = DAL.color.out(); const nS = Math.floor(W * s) + 1;
+    for (let i = 0; i < nS; i++) { const x = box.x + (i / s) / W * box.w, yy = box.y + box.h / 2 - 0.5 * Math.sin(2 * Math.PI * f * i / s) * box.h / 2; ctx.beginPath(); ctx.arc(x, yy, 4, 0, 7); ctx.fill(); }
+    for (let i = 0; i <= 4; i++) DAL.text(ctx, DAL.fmt.ms(W * 1000 * i / 4), box.x + i / 4 * box.w, h - 6, { align: i === 0 ? 'left' : i === 4 ? 'right' : 'center' });
+  } });
+  const w2 = DAL.canvas('#w2', { height: 190, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
+    const y = rebuild(); DAL.drawSpectrum(ctx, DAL.spectrumDb(y, 8192, { offset: 4000 }), box, { sr: OUT, dbMin: -80, dbMax: 0, color: DAL.color.out(), fill: true, fmin: 50 });
+    const ny = sr.value / 2, fx = f => box.x + Math.log(f / 50) / Math.log(20000 / 50) * box.w;
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(fx(ny), box.y); ctx.lineTo(fx(ny), box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'Nyquist', fx(ny) + 4, box.y + 14, { color: DAL.color.err() });
+    DAL.text(ctx, 'spectrum of the rebuilt signal', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update() {
+    w1.redraw(); w2.redraw(); p1.refresh();
+    const y = rebuild(); const db = DAL.spectrumDb(y, 8192, { offset: 4000 }); const ny = sr.value / 2, binHz = OUT / 8192;
+    let above = -200; for (let k = Math.ceil(ny / binHz); k < db.length; k++) above = Math.max(above, db[k]);
+    DAL.readout('#r1', `${f1.value} Hz sampled at ${(+sr.value).toLocaleString('en')} Hz = ${(sr.value / f1.value).toFixed(1)} samples per period\nloudest unwanted content above Nyquist: <b>${above < -75 ? 'none (below −75 dB)' : DAL.fmt.db(above)}</b>  ${mode.value === 'sinc' ? '<span class="ok">← the dots were enough</span>' : '<span class="err">← added by the crude rebuild, not in the original</span>'}`);
+  }
+  update();
+
+  // ---- sinc ripples --------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const f2 = DAL.slider(c2, { label: 'tone frequency (sampled at 8 000 Hz)', min: 200, max: 3800, step: 10, value: 900, width: 260, unit: 'Hz', onChange: () => w3.redraw() });
+  const showN = DAL.slider(c2, { label: 'ripples shown', min: 0, max: 16, step: 1, value: 16, width: 200, onChange: () => w3.redraw() });
+  const w3 = DAL.canvas('#w3', { height: 260, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 10, w: w - 20, h: h - 20 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 16 });
+    const s = 8000, f = f2.value, N = 16, W = N / s; // 16 samples
+    const sinc = u => u === 0 ? 1 : Math.sin(Math.PI * u) / (Math.PI * u);
+    const vals = []; for (let k = 0; k < N; k++) vals.push(0.8 * Math.sin(2 * Math.PI * f * k / s));
+    for (let k = 0; k < Math.min(N, showN.value); k++) DAL.drawCurve(ctx, t => vals[k] * sinc(t * s - k), box, { xmin: 0, xmax: W, color: 'rgba(255,179,71,.45)', lineWidth: 1 });
+    DAL.drawCurve(ctx, t => 0.8 * Math.sin(2 * Math.PI * f * t), box, { xmin: 0, xmax: W, color: DAL.color.in(), lineWidth: 1.5, dash: [4, 4] });
+    DAL.drawCurve(ctx, t => { let a = 0; for (let k = 0; k < Math.min(N, showN.value); k++) a += vals[k] * sinc(t * s - k); return a; }, box, { xmin: 0, xmax: W, color: DAL.color.out(), lineWidth: 2.5 });
+    ctx.fillStyle = DAL.color.out(); for (let k = 0; k < N; k++) { const x = box.x + k / N * box.w, y = box.y + box.h / 2 - vals[k] * box.h / 2; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); }
+  } });
+})();
+</script>
+</body>
+</html>

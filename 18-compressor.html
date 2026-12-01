@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compressor</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Compressor: an automatic fader</h1>
+    <p class="lead">A compressor is a volume knob turned by a machine. It watches how loud the signal is right now, and whenever that goes above a <b>threshold</b>, it turns the knob down, by an amount set by the <b>ratio</b>. How fast it reacts is <b>attack</b> and <b>release</b>. Everything else on the front panel is a detail of those three parts: a detector, a rule, and a smoothing.</p>
+  </header>
+
+  <section class="card">
+    <h2>The rule: in → out</h2>
+    <p class="muted">Left: the static rule. Below the threshold the line is the diagonal: nothing happens. Above it the line flattens: for every 4 dB louder in, only 1 dB louder out (ratio 4:1). The <b>knee</b> rounds the corner. Right: the sound over time. Cyan is the input, amber the output, and the pink trace below is how much the knob was turned down at every moment (gain reduction, in dB).</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <div class="row">
+      <div class="col-narrow" style="flex-basis:300px"><canvas id="curve" height="300"></canvas></div>
+      <div class="col"><canvas id="time" height="300"></canvas></div>
+    </div>
+    <div class="readout" id="r1"></div>
+    <div class="legend"><span><i style="background:var(--in)"></i>input</span><span><i style="background:var(--out)"></i>output (with makeup gain)</span><span><i style="background:var(--err)"></i>gain reduction over time</span><span><i style="background:#fff"></i>detected level</span></div>
+    <div class="blocks"><div class="blk in">input</div><span class="arr">→</span><div class="blk">level detector<small>peak or RMS, in dB</small></div><span class="arr">→</span><div class="blk">gain computer<small>threshold, ratio, knee</small></div><span class="arr">→</span><div class="blk">smoothing<small>attack, release</small></div><span class="arr">→</span><div class="blk hi">× gain<small>per sample</small></div><span class="arr">→</span><div class="blk out">output<small>+ makeup</small></div></div>
+    <div class="formula">above the threshold: output dB = threshold + (input dB − threshold) / ratio &nbsp;&nbsp; → gain reduction = output dB − input dB</div>
+    <pre class="code" data-title="pseudo-code">for each sample x:
+    level  = toDb(abs(x))                            <span class="c"># peak detector (RMS: average x² over a few ms first)</span>
+    wanted = computeGain(level, threshold, ratio, knee)   <span class="c"># ≤ 0 dB, the "rule"</span>
+    if wanted < smoothed: smoothed += (wanted − smoothed) · attackCoef    <span class="c"># going down: fast</span>
+    else:                 smoothed += (wanted − smoothed) · releaseCoef   <span class="c"># coming back: slow</span>
+    y = x · fromDb(smoothed + makeup)</pre>
+  </section>
+
+  <section class="card">
+    <h2>What the knobs do to the numbers</h2>
+    <table>
+      <tr><th>Knob</th><th>Inside</th><th>Hear it as</th></tr>
+      <tr><td>threshold</td><td>the level (dB) where the rule starts bending</td><td>how much of the music is affected: lower = more</td></tr>
+      <tr><td>ratio</td><td>the slope above the threshold (4:1 = a quarter)</td><td>how firmly peaks are held; ∞:1 is a limiter</td></tr>
+      <tr><td>attack</td><td>how fast the gain is allowed to <i>fall</i></td><td>short = transients get squashed; long = the hit passes, the tail is pulled down ("punch")</td></tr>
+      <tr><td>release</td><td>how fast the gain is allowed to <i>recover</i></td><td>short = pumping, breathing; long = smooth, but quiet notes after a loud one stay quiet</td></tr>
+      <tr><td>knee</td><td>width of the rounded corner, in dB</td><td>soft knee = gradual, less noticeable</td></tr>
+      <tr><td>makeup</td><td>a fixed gain after the compressor</td><td>bring the quieter result back up: that is where "louder" comes from</td></tr>
+    </table>
+    <p class="note real">A real compressor plugin adds a sidechain filter (so bass does not drive the detector), program-dependent attack and release, stereo linking, parallel mix, and a model of a specific circuit's quirks (an optical cell releases slowly at first, a VCA snaps). "Analog" compressors are feedback designs: the detector listens to the <i>output</i>, which is what makes them gentle and hard to replicate exactly.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: limiter and lookahead <span class="lvl">optional</span></summary>
+    <p>A limiter is a compressor with an infinite ratio and a very fast attack, promising that nothing passes the ceiling. But any attack time, however short, lets the first few samples of a hit through. The trick is <b>lookahead</b>: delay the audio by a few milliseconds, but not the detector. Then the gain is already down when the peak arrives. The cost is exactly that delay as latency, which the DAW compensates (see <a href="12-streaming.html">delay compensation</a>). The window below is zoomed on the loudest hit of the drum loop.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="lim" height="220"></canvas>
+    <div class="readout" id="r2"></div>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: sidechain, expander, gate <span class="lvl">optional</span></summary>
+    <p><b>Sidechain:</b> the detector may listen to a <i>different</i> signal than the one it turns down. The classic case: the kick drum controls the compressor on the bass or on the whole mix, so that the music ducks each time the drum hits. Here the drum loop ducks the orchestra.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="sc" height="200"></canvas>
+    <p><b>Expander and gate:</b> the same machine, mirrored. Below the threshold the signal is turned <i>down</i> further (ratio 1:2 = every dB quieter in becomes 2 dB quieter out); a gate is the extreme case that closes completely. Used to clean up spill between microphones and to tighten drum tails.</p>
+    <p><b>Why transparent compressors use RMS and a soft knee:</b> a peak detector reacts to every spike, which makes the gain jump around and audible. Averaging the level over 5–30 ms (RMS) follows the loudness we perceive, and a wide knee starts the reduction gently, so the ear does not catch the moment it kicks in. The opposite choices (peak, hard knee, fast times) are what makes a compressor sound like an effect.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  // gain computer with soft knee: returns the output level in dB for an input level in dB
+  function computer(x, T, R, W) {
+    if (W > 0 && 2 * Math.abs(x - T) <= W) return x + (1 / R - 1) * (x - T + W / 2) ** 2 / (2 * W);
+    if (x - T > 0) return T + (x - T) / R;
+    return x;
+  }
+  /**
+   * Compress x. opts: thresh, ratio, attack(ms), release(ms), knee, makeup, detector 'peak'|'rms', lookahead(ms), sidechain(Float32Array)
+   * returns { y, gr (dB per sample), lvl (dB per sample) }
+   */
+  function compress(x, o) {
+    const n = x.length, y = new Float32Array(n), gr = new Float32Array(n), lvl = new Float32Array(n);
+    const aA = Math.exp(-1 / (Math.max(0.01, o.attack) / 1000 * SR)), aR = Math.exp(-1 / (Math.max(1, o.release) / 1000 * SR));
+    const rmsCoef = Math.exp(-1 / (0.010 * SR));
+    const look = Math.round((o.lookahead || 0) / 1000 * SR);
+    const det = o.sidechain || x;
+    let sq = 0, g = 0; const mk = DAL.fromDb(o.makeup || 0);
+    for (let i = 0; i < n; i++) {
+      const d = det[i] || 0;
+      let level;
+      if (o.detector === 'rms') { sq = rmsCoef * sq + (1 - rmsCoef) * d * d; level = DAL.db(Math.sqrt(sq)); }
+      else level = DAL.db(Math.abs(d));
+      lvl[i] = level;
+      const wanted = Math.min(0, computer(level, o.thresh, o.ratio, o.knee) - level);
+      g = wanted < g ? aA * g + (1 - aA) * wanted : aR * g + (1 - aR) * wanted;
+      gr[i] = g;
+      const src = i - look; y[i] = (src >= 0 ? x[src] : 0) * DAL.fromDb(g) * mk;
+    }
+    return { y, gr, lvl };
+  }
+
+  // ---- main demo --------------------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  let srcName = 'drum_loop', src = null, cur = null, pos = -1;
+  DAL.sampleSelect(c1, { label: 'sound', value: srcName, include: ['drum_loop', 'piano_phrase', 'orchestra_phrase'], onChange: n => { srcName = n; load(); } });
+  const thresh = DAL.slider(c1, { label: 'threshold', min: -60, max: 0, step: 1, value: -18, width: 180, fmt: v => v + ' dB', onChange: update });
+  const RATIOS = [1, 1.5, 2, 3, 4, 6, 8, 10, 20, Infinity];
+  const ratio = DAL.slider(c1, { label: 'ratio', min: 0, max: RATIOS.length - 1, step: 1, value: 4, width: 160, fmt: v => (RATIOS[v] === Infinity ? '∞' : RATIOS[v]) + ' : 1', onChange: update });
+  const attack = DAL.slider(c1, { label: 'attack', min: 0, max: 1, step: 0.001, value: 0.45, width: 160, fmt: v => DAL.fmt.ms(0.1 * Math.pow(2000, v)), onChange: update });
+  const release = DAL.slider(c1, { label: 'release', min: 0, max: 1, step: 0.001, value: 0.5, width: 160, fmt: v => DAL.fmt.ms(10 * Math.pow(200, v)), onChange: update });
+  const knee = DAL.slider(c1, { label: 'knee', min: 0, max: 24, step: 1, value: 6, width: 140, fmt: v => v + ' dB', onChange: update });
+  const makeup = DAL.slider(c1, { label: 'makeup gain', min: 0, max: 24, step: 0.5, value: 6, width: 140, fmt: v => '+' + v.toFixed(1) + ' dB', onChange: update });
+  const detector = DAL.buttons(c1, { label: 'detector', value: 'peak', options: [{ value: 'peak', label: 'peak' }, { value: 'rms', label: 'RMS (averaged)' }], onChange: update });
+  const params = () => ({ thresh: thresh.value, ratio: RATIOS[ratio.value], attack: 0.1 * Math.pow(2000, attack.value), release: 10 * Math.pow(200, release.value), knee: knee.value, makeup: makeup.value, detector: detector.value });
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.9); update(); }); }
+  function compute() { if (!src) return null; cur = compress(src, params()); return cur; }
+  const pWet = DAL.player(document.getElementById('p1'), { label: 'Play compressed', loop: true, render: () => (cur || compute()) && cur.y, onPosition: f => { pos = f; timeC.redraw(); } });
+  const pDry = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, render: () => src, primary: false, onPosition: f => { pos = f; timeC.redraw(); } });
+  const curveC = DAL.canvas('#curve', { height: 300, draw: (ctx, w, h) => {
+    const box = { x: 40, y: 10, w: w - 50, h: h - 34 }; const p = params();
+    DAL.drawGrid(ctx, box, { rows: 6, cols: 6, zero: false });
+    const fx = d => box.x + (d + 60) / 60 * box.w, fy = d => box.y + box.h - (d + 60) / 60 * box.h;
+    ctx.strokeStyle = DAL.color.grid(); ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(fx(-60), fy(-60)); ctx.lineTo(fx(0), fy(0)); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(fx(p.thresh), box.y); ctx.lineTo(fx(p.thresh), box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    DAL.drawCurve(ctx, d => computer(d, p.thresh, p.ratio, p.knee), box, { xmin: -60, xmax: 0, ymin: -60, ymax: 0, color: DAL.color.out(), lineWidth: 2.5 });
+    [-60, -40, -20, 0].forEach(d => { DAL.text(ctx, d, fx(d), h - 6, { align: 'center', mono: true }); DAL.text(ctx, d, box.x - 4, fy(d) + 4, { align: 'right', mono: true }); });
+    DAL.text(ctx, 'input dB →', box.x + box.w, h - 18, { align: 'right' }); DAL.text(ctx, 'output dB ↑', box.x + 4, box.y + 12);
+    DAL.text(ctx, 'threshold', fx(p.thresh) + 4, box.y + box.h - 6, { color: DAL.color.err() });
+    if (pos >= 0 && cur) { const i = Math.min(cur.y.length - 1, Math.floor(pos * cur.y.length)); const l = Math.max(-60, cur.lvl[i]); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(fx(l), fy(l + cur.gr[i]), 5, 0, 7); ctx.fill(); }
+  } });
+  const timeC = DAL.canvas('#time', { height: 300, draw: (ctx, w, h) => {
+    if (!cur) return;
+    const top = { x: 10, y: 8, w: w - 20, h: h * 0.6 - 12 }, bot = { x: 10, y: h * 0.6 + 4, w: w - 20, h: h * 0.4 - 12 };
+    DAL.drawGrid(ctx, top, { rows: 4, cols: 8 }); DAL.drawGrid(ctx, bot, { rows: 3, cols: 8, zero: false });
+    DAL.drawWave(ctx, src, top, { color: DAL.color.in(), lineWidth: 1 });
+    DAL.drawWave(ctx, cur.y, top, { color: DAL.color.out(), lineWidth: 1 });
+    // detected level as an envelope (linear) on top
+    const env = new Float32Array(cur.lvl.length); for (let i = 0; i < env.length; i++) env[i] = DAL.fromDb(cur.lvl[i]);
+    ctx.save(); ctx.globalAlpha = .9; DAL.drawWave(ctx, env, top, { color: '#fff', lineWidth: 1, min: -1, max: 1 }); ctx.restore();
+    // gain reduction, 0 at top, -30 at bottom
+    DAL.drawWave(ctx, cur.gr, bot, { color: DAL.color.err(), lineWidth: 1.5, min: -30, max: 0, fill: true });
+    DAL.text(ctx, '0 dB', bot.x + 4, bot.y + 12, { mono: true }); DAL.text(ctx, '−30 dB', bot.x + 4, bot.y + bot.h - 3, { mono: true }); DAL.text(ctx, 'gain reduction', bot.x + bot.w - 6, bot.y + 12, { align: 'right', color: DAL.color.err() });
+    if (pos >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(top.x + pos * top.w, top.y); ctx.lineTo(top.x + pos * top.w, bot.y + bot.h); ctx.stroke(); }
+  } });
+  function update() {
+    if (!src) return; compute(); curveC.redraw(); timeC.redraw(); pWet.refresh();
+    let mx = 0, sum = 0; for (let i = 0; i < cur.gr.length; i++) { mx = Math.min(mx, cur.gr[i]); sum += cur.gr[i]; }
+    const p = params();
+    DAL.readout('#r1', `attack ${DAL.fmt.ms(p.attack)}   release ${DAL.fmt.ms(p.release)}   ratio ${p.ratio === Infinity ? '∞' : p.ratio}:1 above ${p.thresh} dB\nmax gain reduction <b>${mx.toFixed(1)} dB</b>   average ${(sum / cur.gr.length).toFixed(1)} dB   input peak ${DAL.fmt.db(DAL.db(DAL.peak(src)))} → output peak ${DAL.fmt.db(DAL.db(DAL.peak(cur.y)))}   input RMS ${DAL.fmt.db(DAL.db(DAL.rms(src)))} → output RMS ${DAL.fmt.db(DAL.db(DAL.rms(cur.y)))}`);
+  }
+  load();
+
+  // ---- limiter / lookahead -------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const ceil = DAL.slider(c2, { label: 'ceiling (threshold, ratio ∞)', min: -24, max: 0, step: 1, value: -10, width: 200, fmt: v => v + ' dB', onChange: update2 });
+  const att2 = DAL.slider(c2, { label: 'attack', min: 0.05, max: 5, step: 0.05, value: 1, width: 160, fmt: v => v.toFixed(2) + ' ms', onChange: update2 });
+  const look = DAL.toggle(c2, { label: 'lookahead 3 ms (delay the audio, not the detector)', value: false, onChange: update2 });
+  let drums = null, lim = null;
+  DAL.sample('drum_loop').then(x => { drums = DAL.normalize(x, 0.9); update2(); });
+  const compute2 = () => { if (!drums) return null; lim = compress(drums, { thresh: ceil.value, ratio: Infinity, attack: att2.value, release: 80, knee: 0, makeup: 0, detector: 'peak', lookahead: look.value ? 3 : 0 }); return lim; };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play limited', loop: true, render: () => (lim || compute2()) && lim.y });
+  const limC = DAL.canvas('#lim', { height: 220, draw: (ctx, w, h) => {
+    if (!lim) return; const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 });
+    // find loudest peak of input, show 20 ms around it
+    let pk = 0, pi = 0; for (let i = 0; i < drums.length; i++) if (Math.abs(drums[i]) > pk) { pk = Math.abs(drums[i]); pi = i; }
+    const n = Math.round(0.02 * SR), o = Math.max(0, pi - Math.round(0.006 * SR)), delay = look.value ? Math.round(0.003 * SR) : 0;
+    DAL.drawWave(ctx, drums.subarray(o, o + n), box, { color: DAL.color.in(), lineWidth: 1.5 });
+    DAL.drawWave(ctx, lim.y.subarray(o + delay, o + delay + n), box, { color: DAL.color.out(), lineWidth: 2 });
+    const c = DAL.fromDb(ceil.value), yc = box.y + box.h / 2 - c * box.h / 2, yc2 = box.y + box.h / 2 + c * box.h / 2;
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(box.x, yc); ctx.lineTo(box.x + box.w, yc); ctx.moveTo(box.x, yc2); ctx.lineTo(box.x + box.w, yc2); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'ceiling ' + ceil.value + ' dB', box.x + 6, yc - 4, { color: DAL.color.err() });
+    DAL.text(ctx, '20 ms around the loudest hit (output shifted back by the lookahead so the hits line up)', box.x + box.w - 6, box.y + box.h - 6, { align: 'right' });
+  } });
+  function update2() {
+    if (!drums) return; compute2(); limC.redraw(); p2.refresh();
+    const over = DAL.db(DAL.peak(lim.y)) - ceil.value;
+    DAL.readout('#r2', `output peak ${DAL.fmt.db(DAL.db(DAL.peak(lim.y)))} vs ceiling ${ceil.value} dB → <span class="${over > 0.5 ? 'err' : 'ok'}">${over > 0.5 ? over.toFixed(1) + ' dB got through before the gain came down' : 'nothing got through'}</span>${look.value ? '   (latency: 3 ms)' : ''}`);
+  }
+
+  // ---- sidechain ------------------------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const scT = DAL.slider(c3, { label: 'threshold on the drums', min: -40, max: 0, step: 1, value: -20, width: 200, fmt: v => v + ' dB', onChange: update3 });
+  const scOn = DAL.toggle(c3, { label: 'sidechain on (drums control the orchestra)', value: true, onChange: update3 });
+  let orch = null, sc = null;
+  DAL.sample('orchestra_phrase').then(x => { orch = DAL.normalize(x, 0.8); update3(); });
+  const compute3 = () => {
+    if (!orch || !drums) return null;
+    const n = orch.length, dr = new Float32Array(n); for (let i = 0; i < n; i++) dr[i] = drums[i % drums.length];
+    const r = compress(orch, { thresh: scT.value, ratio: 8, attack: 2, release: 150, knee: 3, makeup: 0, detector: 'peak', sidechain: scOn.value ? dr : null });
+    const mix = new Float32Array(n); for (let i = 0; i < n; i++) mix[i] = 0.7 * r.y[i] + 0.6 * dr[i];
+    sc = { y: DAL.normalize(mix, 0.9), gr: r.gr, dr }; return sc;
+  };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play drums + orchestra', loop: true, render: () => (sc || compute3()) && sc.y });
+  const scC = DAL.canvas('#sc', { height: 200, draw: (ctx, w, h) => {
+    if (!sc) return; const top = { x: 10, y: 8, w: w - 20, h: h * 0.55 - 10 }, bot = { x: 10, y: h * 0.55 + 4, w: w - 20, h: h * 0.45 - 12 };
+    DAL.drawGrid(ctx, top, { rows: 2, cols: 8 }); DAL.drawGrid(ctx, bot, { rows: 2, cols: 8, zero: false });
+    const n = Math.round(4.4 * SR);
+    DAL.drawWave(ctx, sc.dr.subarray(0, n), top, { color: DAL.color.in(), lineWidth: 1 });
+    DAL.drawWave(ctx, sc.gr.subarray(0, n), bot, { color: DAL.color.err(), lineWidth: 1.5, min: -30, max: 0, fill: true });
+    DAL.text(ctx, 'drums (what the detector hears)', top.x + 6, top.y + 12, { color: DAL.color.in() });
+    DAL.text(ctx, 'gain applied to the orchestra', bot.x + 6, bot.y + 12, { color: DAL.color.err() });
+  } });
+  function update3() { if (!orch || !drums) return; compute3(); scC.redraw(); p3.refresh(); }
+})();
+</script>
+</body>
+</html>

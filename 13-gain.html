@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gain, pan and polarity</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Gain, pan and polarity: the simplest effects</h1>
+    <p class="lead">Every effect is arithmetic on the list of numbers. The simplest one is a fader: <b>multiply every sample by the same number</b>. Louder is a number above 1, quieter is a number below 1, silence is 0, and flipping the polarity is −1. Pan is two multiplications, one per speaker. That is already enough to explain why two layered samples can cancel each other out.</p>
+  </header>
+
+  <section class="card">
+    <h2>Gain: one multiplication per sample</h2>
+    <p class="muted">Move the fader. Every number in the list is multiplied by the same gain factor. The readout shows a few actual samples before and after.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="w1" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>input</span><span><i style="background:var(--out)"></i>output = input × gain</span></div>
+    <div class="readout" id="r1"></div>
+    <div class="formula">gain factor = 10<sup>dB / 20</sup> &nbsp;&nbsp; → &nbsp; +6 dB ≈ ×2, −6 dB ≈ ×0.5, −20 dB = ×0.1, −∞ dB = ×0</div>
+    <pre class="code" data-title="pseudo-code">g = 10 ^ (gainDb / 20)
+for i in 0 .. numSamples:
+    y[i] = x[i] · g         <span class="c"># that is the whole fader</span></pre>
+  </section>
+
+  <section class="card">
+    <h2>Pan: two gains, one per speaker</h2>
+    <p class="muted">A pan knob is just a gain for the left channel and a gain for the right channel. The question is how they should change as you turn the knob. If both are simply 0.5 in the middle (linear), the sound seems to drop in the centre. The usual answer is a <b>constant-power</b> law: the two gains follow a quarter of a sine and a cosine, so left² + right² is always 1.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>left gain</span><span><i style="background:var(--out)"></i>right gain</span><span><i style="background:var(--err)"></i>dip of the linear law in the middle</span></div>
+    <div class="readout" id="r2"></div>
+    <div class="formula">constant power: L = cos(θ), R = sin(θ), θ from 0 (hard left) to 90° (hard right) &nbsp;→&nbsp; centre: L = R = 0.707 = −3 dB each</div>
+    <pre class="code" data-title="pseudo-code">theta = (pan + 1) / 2 · π/2        <span class="c"># pan from −1 (left) to +1 (right)</span>
+gL = cos(theta);  gR = sin(theta)
+for i in 0 .. numSamples:
+    left[i]  = x[i] · gL
+    right[i] = x[i] · gR</pre>
+  </section>
+
+  <section class="card">
+    <h2>Polarity and phase: when two copies cancel</h2>
+    <p class="muted">Take a sound, make a copy, and add the copy to the original. Flip the copy (multiply by −1) and the sum is silence: every sample plus its negative is 0. Instead of flipping, shift the copy by a few samples and some frequencies cancel while others double: a <b>comb filter</b>. This happens with two microphones on one source, with layered samples of the same note, and with a reverb return that is slightly late.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="w3" height="190"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>original</span><span><i style="background:var(--acc)"></i>the copy (flipped and/or delayed)</span><span><i style="background:var(--out)"></i>sum of both</span></div>
+    <canvas id="w4" height="190"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>spectrum of the original</span><span><i style="background:var(--out)"></i>spectrum of the sum (the notches are the comb)</span></div>
+    <div class="readout" id="r3"></div>
+    <div class="formula">delay of d samples → first notch at f = sr / (2d), then every sr / d above it</div>
+    <p class="note real">A DAW mixer does exactly these multiplications, but it never jumps from one gain to another: it slides over a few milliseconds, otherwise you would hear a click (see "deeper"). Pan laws are a setting in most DAWs (−3 dB, −4.5 dB, −6 dB centre). Polarity buttons (Ø) and small sample delays are the tools for lining up multi-mic recordings and layered libraries.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: why faders are in dB, and zipper noise <span class="lvl">optional</span></summary>
+    <p>A fader labelled in dB moves in equal <i>perceived</i> steps: −6 dB is "a bit quieter" whether you start at 0 or at −30. In linear gain the same fader would spend most of its travel between 0.0 and 0.1 where nothing seems to happen. Internally everything is still a linear multiplication; the dB is only the label on the knob.</p>
+    <p><b>Zipper noise.</b> If the multiplier changes abruptly in the middle of a wave, the output has a step in it, and a step contains all frequencies: a click. Automation therefore changes the gain gradually, sample by sample, over a few milliseconds. Hear the difference below: a gain that jumps between two values twice per second, versus one that ramps.</p>
+    <div class="controls" id="c5"></div>
+    <div class="btnrow" id="p5"></div>
+    <canvas id="w5" height="150"></canvas>
+    <pre class="code" data-title="pseudo-code">for i in 0 .. numSamples:
+    g += (targetGain − g) · 0.001     <span class="c"># move a tiny bit towards the target every sample</span>
+    y[i] = x[i] · g</pre>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: mono compatibility <span class="lvl">optional</span></summary>
+    <p>A mono sum is left + right. Anything that is identical in both channels doubles; anything that is opposite in both channels disappears. Stereo wideners that flip polarity on one side, or chorus effects that delay one channel, sound huge on headphones and can vanish on a phone speaker or a mono cinema channel. The polarity demo above is exactly that check: the sum is what a mono listener gets.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  let src = null, srcName = 'piano_phrase';
+  const SOUNDS = ['piano_phrase', 'orchestra_phrase', 'drum_loop', 'violin_A4', 'horn_C3', 'glock_C6'];
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.5); update1(); update2(); update3(); update5(); }); }
+
+  // ---- 1. gain ---------------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  DAL.sampleSelect(c1, { label: 'sound', value: srcName, include: SOUNDS, onChange: n => { srcName = n; load(); } });
+  const gdb = DAL.slider(c1, { label: 'gain', min: -40, max: 12, step: 0.5, value: -6, width: 280, fmt: v => DAL.fmt.db(v) + '  (× ' + DAL.fromDb(v).toFixed(3) + ')', onChange: update1 });
+  const render1 = () => { if (!src) return null; const g = DAL.fromDb(gdb.value); return src.map(v => v * g); };
+  const p1 = DAL.player(document.getElementById('p1'), { label: 'Play with gain', loop: true, render: render1 });
+  const p1b = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); if (!src) return;
+    const y = render1();
+    DAL.drawWave(ctx, src, box, { min: -2, max: 2, color: DAL.color.in() });
+    DAL.drawWave(ctx, y, box, { min: -2, max: 2, color: DAL.color.out() });
+    DAL.text(ctx, '±2.0 shown; 1.0 = full scale', box.x + box.w - 8, box.y + 14, { align: 'right' });
+    ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([4, 4]); [1, -1].forEach(v => { const yy = box.y + box.h / 2 - v / 2 * box.h / 2; ctx.beginPath(); ctx.moveTo(box.x, yy); ctx.lineTo(box.x + box.w, yy); ctx.stroke(); }); ctx.setLineDash([]);
+  } });
+  function update1() {
+    w1.redraw(); p1.refresh(); if (!src) return;
+    const g = DAL.fromDb(gdb.value), o = Math.floor(src.length * 0.21);
+    let rows = ''; for (let i = 0; i < 5; i++) rows += `x[${o + i}] = ${src[o + i].toFixed(4).padStart(8)}  × ${g.toFixed(3)}  =  <b>${(src[o + i] * g).toFixed(4).padStart(8)}</b>\n`;
+    DAL.readout('#r1', rows + `peak before ${DAL.peak(src).toFixed(3)}, after <b>${(DAL.peak(src) * g).toFixed(3)}</b>${DAL.peak(src) * g > 1 ? '  <span class="err">← above full scale: fine inside a float DAW, clips at the converter</span>' : ''}`);
+  }
+
+  // ---- 2. pan ----------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const pan = DAL.slider(c2, { label: 'pan', min: -1, max: 1, step: 0.01, value: 0, width: 280, fmt: v => v === 0 ? 'centre' : (v < 0 ? 'L ' : 'R ') + Math.round(Math.abs(v) * 100) + '%', onChange: update2 });
+  const law = DAL.buttons(c2, { label: 'pan law', value: 'power', options: [{ value: 'power', label: 'constant power (sin / cos)' }, { value: 'linear', label: 'linear (naive)' }], onChange: update2 });
+  const gains = (p, l) => { if (l === 'linear') return { gL: (1 - p) / 2, gR: (1 + p) / 2 }; const th = (p + 1) / 2 * Math.PI / 2; return { gL: Math.cos(th), gR: Math.sin(th) }; };
+  const render2 = () => { if (!src) return null; const { gL, gR } = gains(pan.value, law.value); return { l: src.map(v => v * gL), r: src.map(v => v * gR) }; };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play panned (stereo)', loop: true, render: render2 });
+  const w2 = DAL.canvas('#w2', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 44, y: 10, w: w - 60, h: h - 36 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8, zero: false });
+    const l = law.value;
+    DAL.drawCurve(ctx, p => gains(p, l).gL, box, { xmin: -1, xmax: 1, ymin: 0, ymax: 1.05, color: DAL.color.in(), lineWidth: 2.5 });
+    DAL.drawCurve(ctx, p => gains(p, l).gR, box, { xmin: -1, xmax: 1, ymin: 0, ymax: 1.05, color: DAL.color.out(), lineWidth: 2.5 });
+    DAL.drawCurve(ctx, p => { const g = gains(p, l); return Math.sqrt(g.gL * g.gL + g.gR * g.gR); }, box, { xmin: -1, xmax: 1, ymin: 0, ymax: 1.05, color: DAL.color.err(), lineWidth: 1.5, dash: [5, 4] });
+    const px = box.x + (pan.value + 1) / 2 * box.w; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(px, box.y); ctx.lineTo(px, box.y + box.h); ctx.stroke();
+    DAL.text(ctx, '1.0', 6, box.y + 10, { mono: true }); DAL.text(ctx, '0.5', 6, box.y + box.h / 2 + 4, { mono: true }); DAL.text(ctx, '0', 6, box.y + box.h, { mono: true });
+    DAL.text(ctx, 'hard left', box.x, h - 6); DAL.text(ctx, 'centre', box.x + box.w / 2, h - 6, { align: 'center' }); DAL.text(ctx, 'hard right', box.x + box.w, h - 6, { align: 'right' });
+    DAL.text(ctx, 'dashed pink = total power √(L² + R²)', box.x + box.w - 8, box.y + 14, { align: 'right', color: DAL.color.err() });
+  } });
+  function update2() { w2.redraw(); p2.refresh(); const { gL, gR } = gains(pan.value, law.value); DAL.readout('#r2', `left gain <span class="in">${gL.toFixed(3)}</span> (${DAL.fmt.db(DAL.db(gL))})   right gain <span class="out">${gR.toFixed(3)}</span> (${DAL.fmt.db(DAL.db(gR))})   total power ${Math.sqrt(gL * gL + gR * gR).toFixed(3)}${law.value === 'linear' && Math.abs(pan.value) < 0.3 ? '  <span class="err">← the centre is ~3 dB too quiet</span>' : ''}`); }
+
+  // ---- 3. polarity / comb ----------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const flip = DAL.toggle(c3, { label: 'flip the copy (× −1)', value: true, onChange: update3 });
+  const dly = DAL.slider(c3, { label: 'delay the copy', min: 0, max: 200, step: 1, value: 0, width: 260, fmt: v => v + ' samples (' + DAL.fmt.ms(v / SR * 1000) + ')', onChange: update3 });
+  const copyOf = () => { if (!src) return null; const d = dly.value, s = flip.value ? -1 : 1, c = new Float32Array(src.length); for (let i = d; i < c.length; i++) c[i] = s * src[i - d]; return c; };
+  const render3 = () => { if (!src) return null; const c = copyOf(); return DAL.mix(src, c); };
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play the sum', loop: true, render: render3 });
+  const p3b = DAL.player(document.getElementById('p3'), { label: 'Play original alone', loop: true, render: () => src, primary: false });
+  const w3 = DAL.canvas('#w3', { height: 190, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); if (!src) return;
+    const o = Math.floor(src.length * 0.21), n = 600, c = copyOf(), y = render3();
+    DAL.drawWave(ctx, src.subarray(o, o + n), box, { min: -1.2, max: 1.2, color: DAL.color.in(), lineWidth: 1.2 });
+    DAL.drawWave(ctx, c.subarray(o, o + n), box, { min: -1.2, max: 1.2, color: DAL.color.acc(), lineWidth: 1.2 });
+    DAL.drawWave(ctx, y.subarray(o, o + n), box, { min: -1.2, max: 1.2, color: DAL.color.out(), lineWidth: 2.2 });
+    DAL.text(ctx, n + ' samples (' + DAL.fmt.ms(n / SR * 1000) + ') zoomed in', box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  const w4 = DAL.canvas('#w4', { height: 190, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!src) return;
+    const y = render3(), N = 4096, avg = x => { const acc = new Float32Array(N / 2); let c = 0; for (let o = 4096; o + N < x.length && c < 12; o += 16384, c++) { const s = DAL.spectrumDb(x, N, { offset: o }); for (let k = 0; k < N / 2; k++) acc[k] += s[k] / 12; } return acc; };
+    DAL.drawSpectrum(ctx, avg(src), box, { dbMin: -90, dbMax: 0, color: DAL.color.in() });
+    DAL.drawSpectrum(ctx, avg(y), box, { dbMin: -90, dbMax: 0, color: DAL.color.out(), labels: false, lineWidth: 2 });
+  } });
+  function update3() {
+    w3.redraw(); w4.redraw(); p3.refresh(); if (!src) return;
+    const d = dly.value, y = render3(), lvl = DAL.rms(y), ref = DAL.rms(src);
+    let s = `copy: ${flip.value ? 'flipped' : 'not flipped'}, delayed by ${d} samples.   level of the sum: <b>${DAL.fmt.db(DAL.db(lvl) - DAL.db(ref))}</b> relative to the original`;
+    if (d === 0) s += flip.value ? '\n<span class="err">x + (−x) = 0 for every sample → total silence</span>' : '\nx + x = 2x → everything doubles (+6 dB)';
+    else { const f1 = SR / (2 * d), fsp = SR / d; s += `\n${flip.value ? 'peaks' : 'notches'} at ${DAL.fmt.hz(flip.value ? fsp : f1)}, ${DAL.fmt.hz(flip.value ? 2 * fsp : f1 + fsp)}, ${DAL.fmt.hz(flip.value ? 3 * fsp : f1 + 2 * fsp)} … (every ${DAL.fmt.hz(fsp)}): a comb filter`; }
+    DAL.readout('#r3', s);
+  }
+
+  // ---- 5. zipper noise ----------------------------------------------------------------
+  const c5 = document.getElementById('c5');
+  const smooth = DAL.buttons(c5, { label: 'gain changes', value: 'jump', options: [{ value: 'jump', label: 'jump instantly' }, { value: 'ramp', label: 'ramp over 10 ms' }], onChange: update5 });
+  const render5 = () => { if (!src) return null; const y = new Float32Array(src.length), ramp = 0.01 * SR; let g = 1; for (let i = 0; i < y.length; i++) { const target = Math.floor(i / (SR * 0.5)) % 2 ? 0.1 : 1; if (smooth.value === 'jump') g = target; else g += (target - g) / ramp * 4; y[i] = src[i] * g; } return y; };
+  const p5 = DAL.player(document.getElementById('p5'), { label: 'Play', loop: true, render: render5 });
+  const w5 = DAL.canvas('#w5', { height: 150, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); if (!src) return; const y = render5(), o = Math.floor(SR * 0.5) - 300; DAL.drawWave(ctx, y.subarray(o, o + 1400), box, { color: DAL.color.out() }); DAL.text(ctx, 'around the moment the gain changes (30 ms shown)', box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  function update5() { w5.redraw(); p5.refresh(); }
+
+  load();
+})();
+</script>
+</body>
+</html>

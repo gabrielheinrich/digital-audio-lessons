@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Saturation and clipping</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Saturation and clipping: bending the numbers</h1>
+    <p class="lead">Every effect so far treated each sample fairly: twice the input, twice the output. A saturator does not. It pushes every sample through a <b>curve</b>: small values pass almost unchanged, big values get squeezed towards the ceiling. Tape, tubes, transformers and the "warmth" plugins all do this. The curve is the whole secret, and the price is new frequencies that were not in the music.</p>
+  </header>
+
+  <section class="card">
+    <h2>The transfer curve</h2>
+    <p class="muted">Left: the rule. Input on the horizontal axis, output on the vertical. A straight diagonal would mean "no change". Right: a few milliseconds of the sound before (cyan) and after (amber). While playing, the dot shows where the current sample lands on the curve.</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <div class="row">
+      <div class="col-narrow" style="flex-basis:300px"><canvas id="curve" height="300"></canvas></div>
+      <div class="col"><canvas id="wave" height="300"></canvas></div>
+    </div>
+    <div class="readout" id="r1"></div>
+    <div class="formula">output = curve(input × drive) &nbsp;&nbsp;&nbsp; e.g. tanh: output = tanh(x), which is ≈ x for small x and never exceeds ±1</div>
+    <pre class="code" data-title="pseudo-code">drive = 10^(driveDb / 20)
+for each sample x:
+    y = tanh(x · drive)        <span class="c"># or: clamp(x·drive, −1, 1) for a hard clipper</span>
+    output = y · makeup        <span class="c"># bring the level back down</span></pre>
+    <div class="blocks"><div class="blk in">input</div><span class="arr">→</span><div class="blk">× drive<small>push into the curve</small></div><span class="arr">→</span><div class="blk hi">curve<small>per sample, no memory</small></div><span class="arr">→</span><div class="blk">× makeup<small>level back</small></div><span class="arr">→</span><div class="blk out">output</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Where do the new frequencies come from?</h2>
+    <p class="muted">A pure 220 Hz sine goes in. If the curve were straight, a sine would come out. A bent sine is not a sine anymore, and anything that repeats but is not a sine is a sum of harmonics. Symmetric curves (same bend up and down) create only odd harmonics (3×, 5×, 7× …). An asymmetric curve, like a tube stage, adds the even ones too (2×, 4× …), which many people describe as "warm".</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="160"></canvas>
+    <canvas id="s2" height="200"></canvas>
+    <div class="readout" id="r2"></div>
+  </section>
+
+  <section class="card">
+    <h2>The hidden problem: aliasing inside the plugin</h2>
+    <p class="muted">The harmonics the curve creates go up forever: 3 kHz × 3, × 5, × 7 … soon above the Nyquist ceiling (see <a href="04-sampling.html">sampling</a>). Inside the plugin there is no anti-aliasing filter, so they fold back down as wrong, unmusical frequencies. The cure is <b>oversampling</b>: run the curve at 4× the sample rate, where the ceiling is 4× higher, filter, and come back down. Compare the spectra and listen.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="s3" height="220"></canvas>
+    <div class="legend"><span><i style="background:var(--out)"></i>curve applied at the normal sample rate</span><span><i style="background:var(--in)"></i>curve applied with 4× oversampling</span><span><i style="background:var(--err)"></i>Nyquist</span></div>
+    <div class="readout" id="r3"></div>
+    <p class="note real">A real saturation plugin oversamples 2× to 16× (which is why these plugins are CPU hungry), models a curve <i>with memory</i> (tape and tubes react to what happened a moment ago, so the curve wobbles), adds a bit of noise and filtering around it, and often lets you choose how much aliasing you tolerate for lower latency.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: the curve zoo and what "memory" means <span class="lvl">optional</span></summary>
+    <table>
+      <tr><th>Curve</th><th>Formula</th><th>Harmonics</th><th>Sounds like</th></tr>
+      <tr><td>hard clip</td><td class="mono">clamp(x, −1, 1)</td><td>odd, strong, slowly decaying</td><td>digital overload, fuzz. The A/D converter when you record too hot.</td></tr>
+      <tr><td>soft clip</td><td class="mono">x − x³/3</td><td>odd, mostly the 3rd</td><td>gentle overdrive</td></tr>
+      <tr><td>tanh</td><td class="mono">tanh(x)</td><td>odd, smoothly decaying</td><td>tape-like, transformer-like</td></tr>
+      <tr><td>asymmetric</td><td class="mono">tanh(x + 0.5) − tanh(0.5)</td><td>even and odd</td><td>single-ended tube stage</td></tr>
+    </table>
+    <p>A curve without memory ("static waveshaper") is cheap: one lookup or one formula per sample. Real analog circuits have memory: a tube's bias drifts with the signal, tape has hysteresis (its output depends on the last peak), transformers saturate depending on frequency. Plugins model this with the same curves wrapped in filters and feedback, or by simulating the circuit equations directly, which costs hundreds of operations per sample. The oversampling ratio multiplies all of that: 8× oversampling at 48 kHz means 384 000 curve evaluations per second per channel.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const CURVES = {
+    hard: { label: 'hard clip', f: x => Math.max(-1, Math.min(1, x)) },
+    soft: { label: 'soft clip', f: x => x <= -1 ? -2 / 3 : x >= 1 ? 2 / 3 : x - x * x * x / 3, norm: 1.5 },
+    tanh: { label: 'tanh', f: x => Math.tanh(x) },
+    asym: { label: 'asymmetric (tube-like)', f: x => (Math.tanh(x + 0.5) - Math.tanh(0.5)), norm: 1 / (1 - Math.tanh(0.5)) },
+  };
+  const curveFn = name => { const c = CURVES[name], n = c.norm || 1; return x => c.f(x) * n; };
+  // apply curve with drive, then match the output peak to the input peak so A/B is fair
+  function shape(x, name, driveDb, oversample) {
+    const g = DAL.fromDb(driveDb), f = curveFn(name);
+    let src = x, rate = SR;
+    if (oversample) { src = DAL.sincResample(x, SR, 4 * SR, { taps: 16 }); rate = 4 * SR; }
+    const y = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i++) y[i] = f(src[i] * g);
+    let out = oversample ? DAL.sincResample(y, rate, SR, { taps: 16 }) : y;
+    if (out.length > x.length) out = out.subarray(0, x.length);
+    const pi = DAL.peak(x) || 1, po = DAL.peak(out) || 1, k = pi / po;
+    const o = new Float32Array(x.length); for (let i = 0; i < o.length; i++) o[i] = (out[i] || 0) * k;
+    return { y: o, makeup: k };
+  }
+
+  // ---- demo 1: curve + sound ------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  let srcName = 'violin_A4', src = null, cur = null, playPos = -1;
+  DAL.sampleSelect(c1, { label: 'sound', value: srcName, include: ['violin_A4', 'cello_C3', 'drum_loop', 'piano_phrase', 'horn_C3'], onChange: n => { srcName = n; load(); } });
+  const type = DAL.buttons(c1, { label: 'curve', value: 'tanh', options: Object.entries(CURVES).map(([v, c]) => ({ value: v, label: c.label })), onChange: update });
+  const drive = DAL.slider(c1, { label: 'drive', min: 0, max: 40, step: 0.5, value: 12, width: 220, fmt: v => '+' + v.toFixed(1) + ' dB (×' + DAL.fromDb(v).toFixed(1) + ')', onChange: update });
+  const os1 = DAL.toggle(c1, { label: '4× oversampling', value: false, onChange: update });
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.8); update(); }); }
+  function compute() { if (!src) return null; cur = shape(src, type.value, drive.value, os1.value); cur.x = src; return cur; }
+  const pWet = DAL.player(document.getElementById('p1'), { label: 'Play saturated', loop: true, render: () => (cur || compute()) && cur.y, onPosition: (f, t) => { playPos = f < 0 ? -1 : t; curveC.redraw(); waveC.redraw(); } });
+  const pDry = DAL.player(document.getElementById('p1'), { label: 'Play original', loop: true, render: () => src, primary: false });
+  const curveC = DAL.canvas('#curve', { height: 300, draw: (ctx, w, h) => {
+    const box = { x: 34, y: 10, w: w - 44, h: h - 34 };
+    DAL.drawGrid(ctx, box, { rows: 4, cols: 4 });
+    const g = DAL.fromDb(drive.value), f = curveFn(type.value);
+    const R = Math.max(1.2, Math.min(g * 0.85, 6)); // input range shown
+    const fx = v => box.x + (v + R) / (2 * R) * box.w, fy = v => box.y + box.h - (v + 1.2) / 2.4 * box.h;
+    ctx.strokeStyle = DAL.color.grid(); ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(fx(-1.2), fy(-1.2)); ctx.lineTo(fx(1.2), fy(1.2)); ctx.stroke(); ctx.setLineDash([]);
+    // ceiling lines
+    ctx.strokeStyle = 'rgba(255,95,162,.5)'; ctx.beginPath(); ctx.moveTo(box.x, fy(1)); ctx.lineTo(box.x + box.w, fy(1)); ctx.moveTo(box.x, fy(-1)); ctx.lineTo(box.x + box.w, fy(-1)); ctx.stroke();
+    DAL.drawCurve(ctx, f, box, { xmin: -R, xmax: R, ymin: -1.2, ymax: 1.2, color: DAL.color.out(), lineWidth: 2.5 });
+    DAL.text(ctx, '+1', 4, fy(1) + 4, { mono: true }); DAL.text(ctx, '0', 4, fy(0) + 4, { mono: true }); DAL.text(ctx, '−1', 4, fy(-1) + 4, { mono: true });
+    DAL.text(ctx, 'input × drive →', box.x + box.w, h - 6, { align: 'right' }); DAL.text(ctx, (-R).toFixed(1), box.x, h - 6); DAL.text(ctx, '+' + R.toFixed(1), box.x + box.w, h - 18, { align: 'right' });
+    DAL.text(ctx, 'output ↑', box.x + 4, box.y + 12);
+    if (playPos >= 0 && cur) {
+      const i = Math.min(cur.x.length - 1, Math.floor(playPos * SR));
+      const xin = cur.x[i] * g, yout = f(xin);
+      ctx.strokeStyle = DAL.color.in(); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(fx(xin), fy(-1.2)); ctx.lineTo(fx(xin), fy(yout)); ctx.lineTo(fx(-R), fy(yout)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(fx(xin), fy(yout), 5, 0, 7); ctx.fill();
+    }
+  } });
+  const waveC = DAL.canvas('#wave', { height: 300, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 10, w: w - 20, h: h - 20 }; if (!cur) return;
+    DAL.drawGrid(ctx, box, { rows: 4, cols: 8 });
+    const n = Math.round(0.012 * SR);
+    let o = playPos >= 0 ? Math.floor(playPos * SR) : Math.floor(0.5 * SR); o = Math.max(0, Math.min(cur.x.length - n, o));
+    DAL.drawWave(ctx, cur.x.subarray(o, o + n), box, { color: DAL.color.in(), lineWidth: 1.5 });
+    DAL.drawWave(ctx, cur.y.subarray(o, o + n), box, { color: DAL.color.out(), lineWidth: 2 });
+    DAL.text(ctx, '12 ms, starting at ' + DAL.fmt.ms(o / SR * 1000), box.x + box.w - 8, box.y + 14, { align: 'right' });
+  } });
+  function update() {
+    if (!src) return; compute(); curveC.redraw(); waveC.redraw(); pWet.refresh();
+    const g = DAL.fromDb(drive.value), f = curveFn(type.value), i0 = Math.floor(0.5 * SR);
+    const rows = []; for (let k = 0; k < 5; k++) { const i = i0 + k * 7; const xi = cur.x[i]; rows.push(`${xi.toFixed(3).padStart(7)} × ${g.toFixed(1)} = ${(xi * g).toFixed(2).padStart(6)} → curve → ${f(xi * g).toFixed(3).padStart(7)} → × makeup ${cur.makeup.toFixed(2)} → <b>${cur.y[i].toFixed(3)}</b>`); }
+    DAL.readout('#r1', `five consecutive samples:\n` + rows.join('\n'));
+  }
+  load();
+
+  // ---- demo 2: harmonics of a sine ---------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const type2 = DAL.buttons(c2, { label: 'curve', value: 'tanh', options: Object.entries(CURVES).map(([v, c]) => ({ value: v, label: c.label })), onChange: update2 });
+  const drive2 = DAL.slider(c2, { label: 'drive', min: 0, max: 30, step: 0.5, value: 10, width: 220, fmt: v => '+' + v.toFixed(1) + ' dB', onChange: update2 });
+  const sine220 = DAL.sine(220, Math.round(1.5 * SR), SR, 0.9);
+  const render2 = () => shape(sine220, type2.value, drive2.value, false).y;
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play the bent sine', loop: true, render: render2 });
+  const w2 = DAL.canvas('#w2', { height: 160, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); const n = Math.round(2 / 220 * SR); DAL.drawWave(ctx, sine220.subarray(0, n), box, { color: DAL.color.in(), lineWidth: 1.5 }); DAL.drawWave(ctx, render2().subarray(0, n), box, { color: DAL.color.out(), lineWidth: 2 }); DAL.text(ctx, 'two periods of 220 Hz', box.x + box.w - 8, box.y + 14, { align: 'right' }); } });
+  const s2 = DAL.canvas('#s2', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
+    DAL.drawSpectrum(ctx, DAL.spectrumDb(render2(), 8192, { offset: 2000 }), box, { sr: SR, dbMin: -80, dbMax: 0, fmin: 100, fmax: 10000, color: DAL.color.out(), fill: true });
+    const fx = f => box.x + Math.log(f / 100) / Math.log(10000 / 100) * box.w;
+    for (let k = 2; k <= 9; k++) DAL.text(ctx, k + '×', fx(220 * k), box.y + 14, { align: 'center', color: k % 2 ? DAL.color.out() : DAL.color.err() });
+    DAL.text(ctx, 'odd harmonics', fx(220 * 11), box.y + 14, { color: DAL.color.out() }); DAL.text(ctx, 'even harmonics', fx(220 * 11), box.y + 28, { color: DAL.color.err() });
+  } });
+  function update2() {
+    w2.redraw(); s2.redraw(); p2.refresh();
+    const db = DAL.spectrumDb(render2(), 8192, { offset: 2000 }), bin = SR / 8192; const at = k => { const c = Math.round(220 * k / bin); let m = -200; for (let j = c - 2; j <= c + 2; j++) m = Math.max(m, db[j]); return m; };
+    const base = at(1);
+    DAL.readout('#r2', `harmonics relative to the fundamental:  2× ${DAL.fmt.db(at(2) - base)}   3× ${DAL.fmt.db(at(3) - base)}   4× ${DAL.fmt.db(at(4) - base)}   5× ${DAL.fmt.db(at(5) - base)}   7× ${DAL.fmt.db(at(7) - base)}\n${type2.value === 'asym' ? '<span class="err">asymmetric curve: even harmonics appear</span>' : '<span class="ok">symmetric curve: only odd harmonics (even ones stay below −80 dB)</span>'}`);
+  }
+  update2();
+
+  // ---- demo 3: aliasing / oversampling --------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const f3 = DAL.slider(c3, { label: 'sine frequency', min: 500, max: 6000, step: 50, value: 3000, width: 220, unit: 'Hz', onChange: update3 });
+  const drive3 = DAL.slider(c3, { label: 'drive (hard clip)', min: 0, max: 30, step: 0.5, value: 18, width: 220, fmt: v => '+' + v.toFixed(1) + ' dB', onChange: update3 });
+  const os3 = DAL.toggle(c3, { label: 'play with 4× oversampling', value: false, onChange: update3 });
+  const sine3 = () => DAL.sine(f3.value, Math.round(1.5 * SR), SR, 0.9);
+  const render3 = () => shape(sine3(), 'hard', drive3.value, os3.value).y;
+  const p3 = DAL.player(document.getElementById('p3'), { label: 'Play', loop: true, render: render3 });
+  const s3 = DAL.canvas('#s3', { height: 220, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; const x = sine3();
+    const plain = shape(x, 'hard', drive3.value, false).y, over = shape(x, 'hard', drive3.value, true).y;
+    DAL.drawSpectrum(ctx, DAL.spectrumDb(plain, 8192, { offset: 2000 }), box, { sr: SR, dbMin: -90, dbMax: 0, fmin: 200, color: DAL.color.out(), fill: true });
+    DAL.drawSpectrum(ctx, DAL.spectrumDb(over, 8192, { offset: 2000 }), box, { sr: SR, dbMin: -90, dbMax: 0, fmin: 200, color: DAL.color.in(), labels: false, lineWidth: 2 });
+    const fx = f => box.x + Math.log(f / 200) / Math.log(Math.min(20000, SR / 2) / 200) * box.w;
+    for (let k = 1; k <= 7; k += 2) { const f = f3.value * k; if (f < SR / 2) DAL.text(ctx, k + '×', fx(f), box.y + 14, { align: 'center', color: DAL.color.text() }); }
+    DAL.text(ctx, 'amber peaks between the labelled harmonics = aliases (folded back)', box.x + box.w - 8, box.y + 14, { align: 'right', color: DAL.color.out() });
+  } });
+  function update3() {
+    s3.redraw(); p3.refresh();
+    const ny = SR / 2, f = f3.value; const folded = []; for (let k = 3; k <= 15; k += 2) { const h = f * k; if (h > ny) folded.push(`${k}× = ${(h / 1000).toFixed(1)} kHz → lands at ${DAL.fmt.hz(Math.abs(h - Math.round(h / SR) * SR))}`); if (folded.length >= 4) break; }
+    DAL.readout('#r3', `Nyquist at ${(ny / 1000).toFixed(1)} kHz.  Harmonics of ${f} Hz above it fold back:\n${folded.join('\n') || 'none below the 15th harmonic'}\n${os3.value ? '<span class="ok">oversampling on: the curve runs at ' + (4 * SR / 1000) + ' kHz, the filter removes the harmonics before coming back down</span>' : '<span class="err">no oversampling: the folded harmonics are in the output</span>'}`);
+  }
+  update3();
+})();
+</script>
+</body>
+</html>

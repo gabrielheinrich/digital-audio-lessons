@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vocoder</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Vocoder: the shape of one sound on the body of another</h1>
+    <p class="lead">A voice is a buzz from the vocal cords, shaped by the mouth into vowels: the mouth lets some frequency bands through and blocks others, and changes that pattern many times a second. A vocoder measures that changing pattern on one sound (the <b>modulator</b>, usually a voice) and imposes it on another (the <b>carrier</b>, usually a synth). The synth starts to "speak".</p>
+  </header>
+
+  <section class="card">
+    <h2>How it is built</h2>
+    <div class="blocks">
+      <div class="blk in">modulator<small>voice, drums …</small></div><span class="arr">→</span>
+      <div class="blk">16 band-pass filters<small>100 Hz … 8 kHz</small></div><span class="arr">→</span>
+      <div class="blk hi">envelope follower per band<small>"how loud is this band right now"</small></div><span class="arr">→</span>
+      <div class="blk">× &nbsp;(16 multipliers)</div><span class="arr">→</span>
+      <div class="blk">Σ</div><span class="arr">→</span>
+      <div class="blk out">output</div>
+    </div>
+    <div class="blocks" style="margin-left:40px">
+      <div class="blk in">carrier<small>synth chord, noise, strings …</small></div><span class="arr">→</span>
+      <div class="blk">the same 16 band-pass filters</div><span class="arr">↑ feeds the multipliers</span>
+    </div>
+    <p>Each band of the carrier is turned up and down by the loudness of the same band in the modulator. Nothing of the modulator's own sound reaches the output, only its loudness pattern over 16 frequency bands, a few hundred numbers per second. That is also why a vocoder was invented in 1938 as a <i>telephone compression</i> scheme, long before it became an instrument.</p>
+    <div class="formula">output = Σ<sub>bands</sub> &nbsp;carrier<sub>band</sub>(t) · envelope( modulator<sub>band</sub>(t) )</div>
+  </section>
+
+  <section class="card">
+    <h2>Try it</h2>
+    <p class="muted">Speech is the classic modulator: record three seconds from your microphone (say a sentence, clearly, close to the mic). Then choose a carrier. A rich carrier (sawtooth chord, noise) is easiest to understand; a carrier with gaps in its spectrum cannot carry every band.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="rec"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w1" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>modulator band levels at the playhead (what the analysis measures)</span><span><i style="background:var(--out)"></i>output band levels</span></div>
+    <canvas id="w2" height="150"></canvas>
+    <div class="readout" id="r2"></div>
+    <pre class="code" data-title="pseudo-code">bands = 16 band-pass filters, centre frequencies spaced evenly in octaves from 100 Hz to 8 kHz
+for each band b:
+    m = bandpass_b(modulator);  c = bandpass_b(carrier)
+    env = 0
+    for each sample i:
+        target = |m[i]|                                   <span class="c"># rectify</span>
+        env += (target &gt; env ? attack : release) · (target − env)   <span class="c"># one-pole smoothing</span>
+        output[i] += c[i] · env</pre>
+    <p class="note real">Hardware and plugin vocoders add: more bands (20–40, or an FFT-based version with hundreds), a "voiced / unvoiced" detector that switches in noise for consonants like s and t so speech stays intelligible, per-band level and pan controls, a built-in synth as carrier, sidechain input routing in the DAW, and smoothing choices that decide whether it sounds like a robot, a choir or a talking drum loop.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: bands, names and relatives <span class="lvl">optional</span></summary>
+    <ul>
+      <li><b>How many bands?</b> Below about 8, vowels become hard to tell apart. 16–20 is the classic robot sound (EMS, Roland VP-330, Sennheiser). Hundreds of bands (FFT-based) can make the carrier almost disappear behind the voice, which is less "vocodery" and more like a harmoniser.</li>
+      <li><b>Attack and release</b> are the character controls: fast attack and release follow every consonant (clear, choppy); slow settings blur words into a pad. Set release long enough and a drum loop as modulator turns a string chord into a rhythmic gate, the "Trance gate" effect.</li>
+      <li><b>Same word, different thing.</b> The <a href="22-timestretch.html">phase vocoder</a> on the previous page shares the name because it also splits sound into bands, but it keeps the phases to rebuild the original sound. The channel vocoder on this page throws the modulator's content away on purpose.</li>
+      <li><b>Relatives.</b> A <b>talkbox</b> sends the synth through a tube into the player's mouth, so the real mouth does the filtering, no bands involved (Frampton, Zapp). <b>Auto-Tune</b> and harmonisers keep the singer's voice and move its pitch. A vocoder keeps the synth and borrows the voice's shape. "Daft Punk" and "Kraftwerk" vocals are vocoders; "Cher" is Auto-Tune.</li>
+      <li><b>In film and TV.</b> Vangelis' Blade Runner choirs, Wendy Carlos' A Clockwork Orange, countless robot and computer voices, and, used subtly, as a way to make a string pad "breathe" with a recorded performance by using the performance as modulator.</li>
+    </ul>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  const NB = 16, FMIN = 100, FMAX = 8000;
+  const centres = []; for (let b = 0; b < NB; b++) centres.push(FMIN * Math.pow(FMAX / FMIN, b / (NB - 1)));
+  const bandpass = (x, f) => { const c = DAL.biquad('bandpass', f, 4, 0, SR); return DAL.biquadProcess(c, DAL.biquadProcess(c, x)); };
+
+  const c2 = document.getElementById('c2');
+  const samples = {}; let recorded = null;
+  let modName = 'drum_loop', carName = 'saw';
+  const modSel = DAL.select(c2, { label: 'modulator (the shape)', value: modName, options: [{ value: 'mic', label: '🎤 my microphone recording' }, { value: 'drum_loop', label: 'drum loop' }, { value: 'violin_A4', label: 'violin A4' }, { value: 'piano_phrase', label: 'piano phrase' }, { value: 'orchestra_phrase', label: 'orchestra phrase' }], onChange: v => { modName = v; invalidate(); update(); } });
+  DAL.select(c2, { label: 'carrier (the body)', value: carName, options: [{ value: 'saw', label: 'sawtooth chord (A minor)' }, { value: 'noise', label: 'white noise' }, { value: 'strings_E4', label: 'strings E4' }, { value: 'orchestra_phrase', label: 'orchestra phrase' }], onChange: v => { carName = v; invalidate(); update(); } });
+  const attack = DAL.slider(c2, { label: 'attack', min: 1, max: 100, step: 1, value: 5, unit: 'ms', width: 160, onChange: () => { invalidate(); update(); } });
+  const release = DAL.slider(c2, { label: 'release', min: 5, max: 500, step: 5, value: 60, unit: 'ms', width: 160, onChange: () => { invalidate(); update(); } });
+
+  // ---- microphone recording ------------------------------------------------------------
+  const recBtn = DAL.button(document.getElementById('rec'), '● Record 3 s from the microphone', record, 'primary');
+  const recStatus = DAL.h('span', { class: 'muted small' }, 'speech works best: a clear sentence, close to the mic');
+  document.getElementById('rec').appendChild(recStatus);
+  async function record() {
+    try {
+      const ctx = DAL.ctx(); const src = await DAL.mic();
+      const node = ctx.createScriptProcessor(4096, 1, 1); const chunks = []; let total = 0; const want = Math.round(3 * SR);
+      recBtn.disabled = true; let left = 3; recStatus.textContent = 'recording… 3'; const tick = setInterval(() => { left--; recStatus.textContent = 'recording… ' + left; }, 1000);
+      await new Promise(res => {
+        node.onaudioprocess = e => { if (total >= want) return; const d = e.inputBuffer.getChannelData(0); chunks.push(Float32Array.from(d)); total += d.length; if (total >= want) res(); };
+        const mute = ctx.createGain(); mute.gain.value = 0; src.connect(node); node.connect(mute).connect(ctx.destination);   // muted: no feedback while recording
+      });
+      clearInterval(tick); node.disconnect(); src.disconnect(); src.mediaStream.getTracks().forEach(t => t.stop());
+      const rec = new Float32Array(want); let o = 0; for (const c of chunks) { rec.set(c.subarray(0, Math.min(c.length, want - o)), o); o += c.length; if (o >= want) break; }
+      recorded = DAL.normalize(rec, 0.9); recBtn.disabled = false; recStatus.textContent = 'recorded 3 s (peak ' + DAL.fmt.db(DAL.db(DAL.peak(rec))) + '). Re-record any time.';
+      modName = 'mic'; modSel.set('mic'); invalidate(); update();
+    } catch (e) { recBtn.disabled = false; recStatus.textContent = 'microphone not available: ' + e.message; }
+  }
+
+  // ---- processing ----------------------------------------------------------------------
+  function getMod() { if (modName === 'mic') return recorded; return samples[modName]; }
+  function getCar(len) {
+    if (carName === 'saw') { const y = new Float32Array(len); [45, 52, 57, 60, 64].forEach(m => { const s = DAL.saw(DAL.midiToHz(m), len, SR, 0.2); for (let i = 0; i < len; i++) y[i] += s[i]; }); return y; }
+    if (carName === 'noise') return DAL.noise(len, 0.5);
+    const s = samples[carName]; if (!s) return null; const y = new Float32Array(len); for (let i = 0; i < len; i++) y[i] = s[i % s.length]; return y;
+  }
+  let result = null; // { out, envMod[NB][frames], envOut[NB][frames], frames, mod, car }
+  function invalidate() { result = null; }
+  const STRIDE = 256;
+  function compute() {
+    if (result) return result;
+    const mod = getMod(); if (!mod) return null; const car = getCar(mod.length); if (!car) return null;
+    const n = mod.length, out = new Float32Array(n), frames = Math.ceil(n / STRIDE);
+    const envMod = [], envOut = [];
+    const aA = 1 - Math.exp(-1 / (attack.value / 1000 * SR)), aR = 1 - Math.exp(-1 / (release.value / 1000 * SR));
+    const t0 = performance.now();
+    for (let b = 0; b < NB; b++) {
+      const m = bandpass(mod, centres[b]), c = bandpass(car, centres[b]);
+      const em = new Float32Array(frames), eo = new Float32Array(frames);
+      let env = 0, acc = 0, cnt = 0;
+      for (let i = 0; i < n; i++) {
+        const target = Math.abs(m[i]); env += (target > env ? aA : aR) * (target - env);
+        const v = c[i] * env; out[i] += v;
+        acc = Math.max(acc, Math.abs(v)); if (i % STRIDE === 0) { em[i / STRIDE] = env; eo[i / STRIDE] = acc; acc = 0; }
+      }
+      envMod.push(em); envOut.push(eo);
+    }
+    const pk = DAL.peak(out) || 1; for (let i = 0; i < n; i++) out[i] *= 0.9 / pk;
+    const mScale = Math.max(...envMod.map(e => Math.max(...e))) || 1, oScale = Math.max(...envOut.map(e => Math.max(...e))) || 1;
+    result = { out, envMod, envOut, frames, mod, car, mScale, oScale, ms: performance.now() - t0 };
+    return result;
+  }
+  let pos = -1;
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play vocoded', loop: true, render: () => (compute() || {}).out, onPosition: f => { pos = f; w1.redraw(); w2.redraw(); } });
+  const pM = DAL.player(document.getElementById('p2'), { label: 'Play modulator', primary: false, render: getMod });
+  const pC = DAL.player(document.getElementById('p2'), { label: 'Play carrier', primary: false, render: () => { const m = getMod(); return getCar(m ? m.length : Math.round(3 * SR)); } });
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 10, w: w - 20, h: h - 36 }; const r = compute(); if (!r) { DAL.text(ctx, 'loading…', 20, 40); return; }
+    const f = pos >= 0 ? Math.min(r.frames - 1, Math.floor(pos * r.frames)) : Math.floor(r.frames * 0.3);
+    const bw = box.w / NB;
+    for (let b = 0; b < NB; b++) {
+      const x = box.x + b * bw;
+      const vm = Math.sqrt(r.envMod[b][f] / r.mScale), vo = Math.sqrt(r.envOut[b][f] / r.oScale);
+      ctx.fillStyle = 'rgba(79,209,255,.35)'; ctx.fillRect(x + 2, box.y + box.h - vm * box.h, bw * 0.45 - 2, vm * box.h);
+      ctx.fillStyle = DAL.color.out(); ctx.fillRect(x + bw * 0.5, box.y + box.h - vo * box.h, bw * 0.45 - 2, vo * box.h);
+      DAL.text(ctx, centres[b] >= 1000 ? (centres[b] / 1000).toFixed(1) + 'k' : Math.round(centres[b]), x + bw / 2, h - 6, { align: 'center', size: 9, mono: true });
+    }
+    DAL.text(ctx, pos >= 0 ? 'band levels now' : 'band levels at 30 % (press play to animate)', box.x + box.w - 6, box.y + 12, { align: 'right' });
+  } });
+  const w2 = DAL.canvas('#w2', { height: 150, draw: (ctx, w, h) => {
+    const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 2, cols: 10 }); const r = compute(); if (!r) return;
+    DAL.drawWave(ctx, r.mod, box, { color: 'rgba(79,209,255,.4)' }); DAL.drawWave(ctx, r.out, box, { color: DAL.color.out() });
+    if (pos >= 0) { ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(box.x + pos * box.w, box.y); ctx.lineTo(box.x + pos * box.w, box.y + box.h); ctx.stroke(); }
+    DAL.text(ctx, 'modulator (cyan) and vocoded output (amber)', box.x + box.w - 6, box.y + 14, { align: 'right' });
+  } });
+  function update() {
+    w1.redraw(); w2.redraw(); p2.refresh(); const r = compute();
+    DAL.readout('#r2', r ? `${NB} bands: ${centres.map(c => c >= 1000 ? (c / 1000).toFixed(1) + 'k' : Math.round(c)).join(' · ')} Hz\nthe modulator is reduced to ${NB} level curves (${(r.frames * NB).toLocaleString('en')} numbers for ${(r.mod.length / SR).toFixed(1)} s instead of ${r.mod.length.toLocaleString('en')} samples); the carrier supplies all the sound.   computed in ${r.ms.toFixed(0)} ms` : modName === 'mic' ? 'press the record button first' : 'loading…');
+  }
+  Promise.all(['drum_loop', 'violin_A4', 'piano_phrase', 'orchestra_phrase', 'strings_E4'].map(n => DAL.sample(n).then(x => { samples[n] = x; }))).then(update);
+  update();
+})();
+</script>
+</body>
+</html>

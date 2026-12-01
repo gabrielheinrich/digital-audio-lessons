@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integers and floats</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Integers and floats</h1>
+    <p class="lead">A sample is one number: "how far is the speaker cone pushed out right now". There are two families of numbers to store it. <b>Integers</b> (whole numbers, fixed steps) are what audio files and converters use. <b>Floating point</b> numbers (scientific notation in binary) are what your DAW uses while mixing. Same sound, different bits.</p>
+  </header>
+
+  <section class="card">
+    <h2>One sample value, three ways to store it</h2>
+    <div class="controls" id="c1"></div>
+    <div>
+      <div>
+        <h3>16-bit integer (CD, most WAV files)</h3>
+        <div id="int16" class="bits-sm"></div>
+        <div class="readout" id="r16"></div>
+      </div>
+      <div>
+        <h3>24-bit integer (studio recording)</h3>
+        <div id="int24" class="bits-sm"></div>
+        <div class="readout" id="r24"></div>
+        <p class="small muted">Three bytes. 256 times more steps than 16 bit. The value is just "how many steps of 1/8 388 608".</p>
+      </div>
+    </div>
+    <h3>32-bit float (inside the DAW)</h3>
+    <div id="f32" class="bits-sm"></div>
+    <div class="readout" id="rf"></div>
+    <div class="formula">float = (−1)<sup>sign</sup> × 1.mantissa × 2<sup>exponent − 127</sup> &nbsp;&nbsp; → a 24-bit "ruler" (the mantissa) plus a knob that moves the decimal point (the exponent)</div>
+  </section>
+
+  <section class="card">
+    <h2>Where the steps are</h2>
+    <p class="muted">An integer has the same step size everywhere: 1/32768 for 16 bit, no matter if the music is loud or quiet. A float keeps about 24 bits of precision <i>relative to the current value</i>: tiny steps for quiet signals, bigger steps for loud ones, and it can go far beyond full scale. The graph shows the size of the smallest step at each signal level.</p>
+    <canvas id="steps" height="260"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>16-bit integer</span><span><i style="background:var(--acc)"></i>24-bit integer</span><span><i style="background:var(--out)"></i>32-bit float</span><span><i style="background:var(--err)"></i>loudest value the format can hold</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Why your mixer does not clip at 0 dB</h2>
+    <p class="muted">Push a sound 12 dB over full scale, then turn it back down. In integers, everything above 1.0 was lost the moment it was stored. In float, 4.0 is simply a number like any other, so turning it down afterwards gives back the original. This is why a modern DAW's channel can go "into the red" without harm, while the file you export and the converter feeding your speakers cannot.</p>
+    <div class="controls" id="c3"></div>
+    <div class="blocks"><div class="blk in">input<small>peaks at 0.5</small></div><span class="arr">→</span><div class="blk">gain +<span id="g-txt">12</span> dB<small>×<span id="gl-txt">4</span></small></div><span class="arr">→</span><div class="blk hi">store as …<small>int16 clamps at 1.0 · float keeps 4.0</small></div><span class="arr">→</span><div class="blk">gain −<span id="g2-txt">12</span> dB</div><span class="arr">→</span><div class="blk out">output</div></div>
+    <div class="row">
+      <div class="col"><div class="btnrow" id="p3a"></div><canvas id="w3a" height="150"></canvas></div>
+      <div class="col"><div class="btnrow" id="p3b"></div><canvas id="w3b" height="150"></canvas></div>
+    </div>
+    <div class="readout" id="r3"></div>
+    <p class="note real">The mix bus of every major DAW is 32-bit float or 64-bit float. Clipping happens at the edges: the A/D converter when you record, the D/A converter when you listen, and when you export to an integer file. Keep those below 0 dBFS. Inside, the red light on a channel is usually just information.</p>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: 64-bit "double" precision and when it matters <span class="lvl">optional</span></summary>
+    <p>A double has a 52-bit mantissa instead of 23, so about 16 significant decimal digits instead of 7. Two situations profit from it:</p>
+    <ul>
+      <li><b>Summing many tracks.</b> Each addition rounds a little. With 32-bit float the rounding noise sits around −140 dB below the signal, which is already far below anything you can hear, but it is not zero. With 64-bit it is around −300 dB.</li>
+      <li><b>Filters with very low frequencies or very high sample rates.</b> A 30 Hz EQ at 96 kHz uses coefficients like 0.99999 that need to be very precise. Many plugins calculate their filters in 64-bit even when the audio around them is 32-bit.</li>
+    </ul>
+    <p>What it does not do: make the audio "sound better" by itself. Your interface's converter is the limit (around 120 dB of range on good gear), and 32-bit float already exceeds it by far. More on the <a href="11-precision.html">headroom and precision</a> page.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  // ---- one value, three formats -------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const val = DAL.slider(c1, { label: 'sample value (fraction of full scale; beyond ±1 = louder than the format allows)', min: -4, max: 4, step: 0.00001, value: 0.37, width: 520, fmt: v => v.toFixed(5), onChange: show });
+  DAL.buttons(c1, { label: 'presets', options: [{ value: 0, label: '0 (silence)' }, { value: 0.5, label: '0.5' }, { value: 1, label: '1.0 (full scale)' }, { value: -1, label: '−1.0' }, { value: 0.00001, label: '0.00001 (very quiet)' }, { value: 0.1234567, label: '0.1234567' }, { value: 1.5, label: '1.5 (over full scale)' }, { value: 3.7, label: '3.7 (+11 dB over)' }], onChange: v => { val.set(+v); show(); } });
+
+  function bitRow(host, bits, groups) {
+    host.innerHTML = '';
+    let i = 0;
+    groups.forEach(g => {
+      const grp = DAL.h('div', { class: 'bytegroup' }); grp.style.borderColor = g.color; grp.title = g.name;
+      for (let k = 0; k < g.n; k++, i++) grp.appendChild(DAL.h('div', { class: 'bit' + (bits[i] === '1' ? ' on' : '') }, `<span class="b" style="${bits[i] === '1' ? 'background:' + g.color + ';color:#111' : ''}">${bits[i]}</span>${g.label ? '<span class="w">' + (k === 0 ? g.name : '') + '</span>' : ''}`));
+      host.appendChild(grp);
+    });
+  }
+  function show() {
+    const v = val.value;
+    // int16
+    const over = Math.abs(v) > 1;
+    const i16 = Math.max(-32768, Math.min(32767, Math.round(v * 32768)));
+    bitRow(document.getElementById('int16'), DAL.fmt.bin(i16 & 0xffff, 16), [{ n: 1, name: 'sign', color: DAL.color.err(), label: true }, { n: 15, name: 'magnitude', color: DAL.color.in(), label: true }]);
+    DAL.readout('#r16', over
+      ? `${v.toFixed(5)} × 32768 = ${Math.round(v * 32768)} → <span class="err">does not fit in 16 bits (max 32767)</span> → stored as <b class="err">${i16}</b> = ${(i16 / 32768).toFixed(5)}\n<span class="err">CLIPPED: the part above full scale is gone for good (error ${(v - i16 / 32768).toFixed(5)})</span>`
+      : `${v.toFixed(5)} × 32768 = <b>${i16}</b>   (step 1/32768 = 0.0000305, stored back as ${(i16 / 32768).toFixed(7)})\nerror from rounding: <span class="err">${(v - i16 / 32768).toExponential(2)}</span>`);
+    const i24 = Math.max(-8388608, Math.min(8388607, Math.round(v * 8388608)));
+    bitRow(document.getElementById('int24'), DAL.fmt.bin(i24 & 0xffffff, 24), [{ n: 1, name: 'sign', color: DAL.color.err(), label: true }, { n: 7, name: 'magnitude', color: DAL.color.in(), label: true }, { n: 8, name: '', color: DAL.color.in(), label: true }, { n: 8, name: '', color: DAL.color.in(), label: true }]);
+    DAL.readout('#r24', over
+      ? `${v.toFixed(5)} × 8 388 608 = ${Math.round(v * 8388608)} → <span class="err">does not fit in 24 bits</span> → stored as <b class="err">${i24}</b>\n<span class="err">CLIPPED as well: more bits give finer steps, not more headroom</span>`
+      : `${v.toFixed(5)} × 8 388 608 = <b>${i24}</b>\nhex ${DAL.fmt.hex(i24 & 0xffffff, 6)}   error: <span class="err">${(v - i24 / 8388608).toExponential(2)}</span>`);
+    // float32
+    const dv = new DataView(new ArrayBuffer(4)); dv.setFloat32(0, v); const u = dv.getUint32(0); const f = dv.getFloat32(0);
+    const bits = DAL.fmt.bin(u, 32);
+    bitRow(document.getElementById('f32'), bits, [{ n: 1, name: 'sign', color: DAL.color.err(), label: true }, { n: 8, name: 'exponent', color: DAL.color.ok(), label: true }, { n: 23, name: 'mantissa (fraction)', color: DAL.color.out(), label: true }]);
+    const s = u >>> 31, e = (u >>> 23) & 0xff, m = u & 0x7fffff;
+    const mant = e === 0 ? m / 2 ** 23 : 1 + m / 2 ** 23;
+    DAL.readout('#rf', `sign ${s}   exponent ${e} − 127 = <b>${e - 127}</b>   mantissa 1 + ${m} / 2<sup>23</sup> = <b>${mant.toFixed(7)}</b>\n(−1)<sup>${s}</sup> × ${mant.toFixed(7)} × 2<sup>${e - 127}</sup> = <b>${f}</b>   stored error: <span class="err">${(v - f).toExponential(2)}</span>\nstep size at this level: ${(2 ** (e - 127 - 23)).toExponential(2)}   (a 24-bit ruler that slides with the exponent)${over ? '\n<span class="ok">no problem: ' + v.toFixed(5) + ' is just a number with a bigger exponent. Float clips at about 3 × 10<sup>38</sup>, 770 dB over full scale.</span>' : ''}`);
+  }
+  show();
+
+  // ---- step-size graph ---------------------------------------------------------
+  DAL.canvas('#steps', { height: 260, draw: (ctx, w, h) => {
+    const box = { x: 70, y: 16, w: w - 90, h: h - 46 };
+    const xmin = -130, xmax = 30, ymin = -180, ymax = 0; // dBFS level vs step size in dBFS
+    const fx = d => box.x + (d - xmin) / (xmax - xmin) * box.w, fy = d => box.y + box.h - (d - ymin) / (ymax - ymin) * box.h;
+    ctx.strokeStyle = DAL.color.grid(); ctx.lineWidth = 1;
+    for (let d = xmin; d <= xmax; d += 20) { const x = Math.round(fx(d)) + .5; ctx.beginPath(); ctx.moveTo(x, box.y); ctx.lineTo(x, box.y + box.h); ctx.stroke(); DAL.text(ctx, d + ' dB', x, h - 8, { align: 'center' }); }
+    for (let d = ymin; d <= ymax; d += 30) { const y = Math.round(fy(d)) + .5; ctx.beginPath(); ctx.moveTo(box.x, y); ctx.lineTo(box.x + box.w, y); ctx.stroke(); DAL.text(ctx, d + ' dB', box.x - 6, y + 4, { align: 'right' }); }
+    DAL.text(ctx, 'signal level (dBFS) →', box.x + box.w, h - 24, { align: 'right' });
+    DAL.text(ctx, 'smallest step (dBFS) ↑', box.x + 6, box.y + 12);
+    // int16 & int24: flat until clip
+    const flat = (stepDb, color, label) => { ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(fx(xmin), fy(stepDb)); ctx.lineTo(fx(0), fy(stepDb)); ctx.stroke(); ctx.strokeStyle = DAL.color.err(); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(fx(0), fy(stepDb)); ctx.lineTo(fx(0), box.y); ctx.stroke(); ctx.setLineDash([]); DAL.text(ctx, label, fx(-128), fy(stepDb) - 6, { color }); };
+    flat(DAL.db(1 / 32768), DAL.color.in(), '16-bit int: step always 1/32768 = −90 dBFS');
+    flat(DAL.db(1 / 8388608), DAL.color.acc(), '24-bit int: step always −138 dBFS');
+    // float: step = level - 144 dB roughly (2^-23 relative), clip at ~ +770 dB (off chart)
+    ctx.strokeStyle = DAL.color.out(); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(fx(xmin), fy(xmin - 144)); ctx.lineTo(fx(xmax), fy(xmax - 144)); ctx.stroke();
+    DAL.text(ctx, '32-bit float: step ≈ 144 dB below the signal, whatever the level', fx(-60), fy(-60 - 144) + 16, { color: DAL.color.out() });
+    DAL.text(ctx, '(float clips at +770 dBFS, far off this chart)', fx(xmax) - 4, fy(xmax - 144) - 8, { color: DAL.color.out(), align: 'right' });
+    DAL.text(ctx, 'ints clip here', fx(0) + 4, box.y + 12, { color: DAL.color.err() });
+  } });
+
+  // ---- headroom demo -------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  let src = null, srcName = 'piano_phrase';
+  DAL.sampleSelect(c3, { label: 'sound', value: srcName, include: ['piano_phrase', 'orchestra_phrase', 'drum_loop', 'violin_A4', 'horn_C3'], onChange: n => { srcName = n; load(); } });
+  const gain = DAL.slider(c3, { label: 'gain boost then cut', min: 0, max: 30, step: 1, value: 12, unit: 'dB', width: 220, onChange: update3 });
+  function load() { DAL.sample(srcName).then(x => { src = DAL.normalize(x, 0.5); update3(); }); }
+  const intPath = () => { if (!src) return null; const g = DAL.fromDb(gain.value); const o = new Float32Array(src.length); for (let i = 0; i < o.length; i++) { const boosted = src[i] * g; const stored = Math.max(-32768, Math.min(32767, Math.round(boosted * 32768))) / 32768; o[i] = stored / g; } return o; };
+  const floatPath = () => { if (!src) return null; const g = DAL.fromDb(gain.value); const o = new Float32Array(src.length); for (let i = 0; i < o.length; i++) { const boosted = Math.fround(src[i] * g); o[i] = Math.fround(boosted / g); } return o; };
+  const pa = DAL.player(document.getElementById('p3a'), { label: 'Play: stored as 16-bit integer', render: intPath });
+  const pb = DAL.player(document.getElementById('p3b'), { label: 'Play: stored as 32-bit float', render: floatPath });
+  const wa = DAL.canvas('#w3a', { height: 150, draw: (ctx, w, h) => { const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); const y = intPath(); if (!y) return; DAL.drawWave(ctx, src, box, { color: DAL.color.in() }); DAL.drawWave(ctx, y, box, { color: DAL.color.err() }); DAL.text(ctx, 'integer path: flat tops = lost forever', box.x + 8, box.y + 14, { color: DAL.color.err() }); } });
+  const wb = DAL.canvas('#w3b', { height: 150, draw: (ctx, w, h) => { const box = { x: 8, y: 8, w: w - 16, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 }); const y = floatPath(); if (!y) return; DAL.drawWave(ctx, src, box, { color: DAL.color.in() }); DAL.drawWave(ctx, y, box, { color: DAL.color.out() }); DAL.text(ctx, 'float path: identical to the input', box.x + 8, box.y + 14, { color: DAL.color.out() }); } });
+  function update3() {
+    document.getElementById('g-txt').textContent = gain.value; document.getElementById('g2-txt').textContent = gain.value; document.getElementById('gl-txt').textContent = DAL.fromDb(gain.value).toFixed(1);
+    wa.redraw(); wb.redraw(); pa.refresh(); pb.refresh();
+    if (!src) return;
+    const a = intPath(), b = floatPath(); let ea = 0, eb = 0, clipped = 0; const g = DAL.fromDb(gain.value);
+    for (let i = 0; i < src.length; i++) { ea = Math.max(ea, Math.abs(a[i] - src[i])); eb = Math.max(eb, Math.abs(b[i] - src[i])); if (Math.abs(src[i] * g) > 1) clipped++; }
+    DAL.readout('#r3', `boosted peak: ${(0.5 * g).toFixed(2)} (= ${DAL.fmt.db(DAL.db(0.5 * g))})   samples above 1.0: <b>${clipped.toLocaleString('en')}</b> of ${src.length.toLocaleString('en')}\nlargest error after turning back down   int16: <span class="err">${ea.toFixed(4)}</span>   float32: <span class="ok">${eb.toExponential(1)}</span>`);
+  }
+  load();
+})();
+</script>
+</body>
+</html>

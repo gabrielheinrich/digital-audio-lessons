@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sound as a signal</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Sound as a signal</h1>
+    <p class="lead">Sound is air pressure going up and down very fast. A microphone turns that into a voltage going up and down. Everything digital audio does starts from one idea: <b>a signal is just a value that changes over time</b>. The graph of it is the waveform you see in every DAW.</p>
+  </header>
+
+  <section class="card">
+    <h2>Waveform playground</h2>
+    <p class="muted">Change the shape, the pitch and the loudness. The upper graph is 20 milliseconds of the signal. The lower graph shows which frequencies are in it (more on that later).</p>
+    <div class="controls" id="c1"></div>
+    <div class="btnrow" id="p1"></div>
+    <canvas id="wave1" height="200"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>signal (pressure / voltage / number) over time</span></div>
+    <canvas id="spec1" height="170"></canvas>
+    <div class="readout" id="r1"></div>
+  </section>
+
+  <section class="card">
+    <h2>Two numbers describe a tone</h2>
+    <div class="row">
+      <div class="col">
+        <h3>Frequency = pitch</h3>
+        <p>How many times per second the wave repeats, in hertz (Hz). A4 is 440 Hz. One octave up doubles the frequency. The time of one repetition is the <b>period</b>.</p>
+        <div class="formula">period = 1 / frequency &nbsp; → &nbsp; 440 Hz → 2.27 ms</div>
+      </div>
+      <div class="col">
+        <h3>Amplitude = loudness</h3>
+        <p>How far the wave swings away from silence. In the digital world the biggest possible swing is called <b>full scale</b>, written as 1.0 or 0 dBFS. Everything quieter is a fraction of it.</p>
+        <div class="formula">level in dB = 20 · log10(amplitude)</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>The decibel</h2>
+    <p class="muted">A decibel is not an amount, it is a <b>ratio</b> on a logarithmic scale. Our ears work that way: half the amplitude sounds like "a bit quieter", not "half as loud". Drag the amplitude and watch both scales.</p>
+    <div class="controls" id="c2"></div>
+    <canvas id="db1" height="150"></canvas>
+    <table style="margin-top:10px">
+      <tr><th>Amplitude (fraction of full scale)</th><th>dBFS</th><th>Rule of thumb</th></tr>
+      <tr><td class="mono">1.0</td><td class="mono">0 dB</td><td>the loudest number the format can hold</td></tr>
+      <tr><td class="mono">0.5</td><td class="mono">−6 dB</td><td>half the amplitude ≈ −6 dB</td></tr>
+      <tr><td class="mono">0.1</td><td class="mono">−20 dB</td><td>one tenth ≈ −20 dB</td></tr>
+      <tr><td class="mono">0.01</td><td class="mono">−40 dB</td><td>one hundredth</td></tr>
+      <tr><td class="mono">0.001</td><td class="mono">−60 dB</td><td>a quiet room tone in a mix</td></tr>
+      <tr><td class="mono">0.0000305 (1/32768)</td><td class="mono">−90 dB</td><td>the smallest step of 16-bit audio</td></tr>
+    </table>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: dBFS, dB SPL, dBu and why the same word means different things <span class="lvl">optional</span></summary>
+    <p>Every dB value is relative to a reference. The letters after dB tell you which one.</p>
+    <table>
+      <tr><th>Unit</th><th>Reference</th><th>Where you meet it</th></tr>
+      <tr><td class="mono">dBFS</td><td>digital full scale (1.0)</td><td>DAW meters, plugins, this website. Always 0 or negative.</td></tr>
+      <tr><td class="mono">dB SPL</td><td>20 µPa of air pressure (threshold of hearing)</td><td>Room loudness, "the orchestra peaked at 110 dB SPL".</td></tr>
+      <tr><td class="mono">dBu / dBV</td><td>0.775 V / 1 V</td><td>Analog gear, interface specs, "+4 dBu line level".</td></tr>
+      <tr><td class="mono">LUFS</td><td>perceived loudness, filtered and averaged</td><td>Streaming delivery (−14 LUFS), film mixes (−23 or −24 LUFS).</td></tr>
+    </table>
+    <p>Doubling the <i>power</i> is +3 dB; doubling the <i>amplitude</i> is +6 dB. Audio software talks amplitude, so remember 6 dB per doubling.</p>
+  </details>
+
+  <details class="deeper">
+    <summary>Deeper: timbre is many sines at once <span class="lvl">preview of the FFT page</span></summary>
+    <p>Any repeating waveform can be built by adding sine waves at whole-number multiples of the fundamental (harmonics). Choose how many harmonics to add to a 220 Hz tone and watch the saw tooth appear. This is why the lower graph in the playground shows a comb of lines for the saw wave and a single line for the sine.</p>
+    <div class="controls" id="c3"></div>
+    <div class="btnrow" id="p3"></div>
+    <canvas id="wave3" height="160"></canvas>
+    <canvas id="spec3" height="150"></canvas>
+    <pre class="code" data-title="pseudo-code">for n in 1 .. harmonics:
+    signal += (1/n) · sin(2π · n · 220 Hz · t)   <span class="c"># a saw has every harmonic at amplitude 1/n</span></pre>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = 48000;              // render rate for the demo signals
+  const DUR = 1.5;               // seconds of audio per render
+  let violin = null;
+  DAL.sample('violin_A4').then(v => { violin = v; update(); }).catch(() => {});
+
+  // ---- playground ------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const toHz = v => 50 * Math.pow(4000 / 50, v);
+  const shape = DAL.buttons(c1, { label: 'shape', value: 'sine', options: [
+    { value: 'sine', label: 'sine' }, { value: 'triangle', label: 'triangle' }, { value: 'saw', label: 'saw' }, { value: 'square', label: 'square' }, { value: 'violin', label: 'violin sample' }], onChange: update });
+  const freq = DAL.slider(c1, { label: 'frequency', min: 0, max: 1, step: 0.001, value: 0.473, width: 220, fmt: v => DAL.fmt.hz(toHz(v)), onChange: update });
+  const amp = DAL.slider(c1, { label: 'amplitude', min: 0, max: 1, step: 0.001, value: 0.5, width: 200, fmt: v => v.toFixed(3) + '  (' + DAL.fmt.db(DAL.db(v)) + ')', onChange: update });
+
+  function render() {
+    const f = toHz(freq.value), a = amp.value, n = Math.round(DUR * SR);
+    let x;
+    switch (shape.value) {
+      case 'sine': x = DAL.sine(f, n, SR, a); break;
+      case 'saw': x = DAL.saw(f, n, SR, a); break;
+      case 'square': x = DAL.square(f, n, SR, a); break;
+      case 'triangle': x = new Float32Array(n); for (let i = 0; i < n; i++) { const p = (f * i / SR) % 1; x[i] = a * (p < .5 ? 4 * p - 1 : 3 - 4 * p); } break;
+      case 'violin': {
+        if (!violin) return new Float32Array(n);
+        // repitch the 440 Hz violin to the chosen frequency (this changes its length, we just loop a window)
+        const r = DAL.resample(violin, (440 / f) * (SR / DAL.sr()));
+        x = new Float32Array(n); const p = DAL.peak(r) || 1;
+        for (let i = 0; i < n; i++) x[i] = a * r[(i + 8000) % r.length] / p;
+        break;
+      }
+    }
+    return x;
+  }
+  const player = DAL.player(document.getElementById('p1'), { label: 'Play tone', loop: true, sr: SR, render });
+  const wave1 = DAL.canvas('#wave1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 44, y: 10, w: w - 54, h: h - 30 };
+    DAL.drawGrid(ctx, box, { rows: 4, cols: 10 });
+    const x = render(); const win = Math.round(0.020 * SR);
+    DAL.drawWave(ctx, x.subarray(0, win), box, { color: DAL.color.in(), lineWidth: 2 });
+    DAL.text(ctx, '+1.0', 4, box.y + 10, { mono: true }); DAL.text(ctx, '0', 4, box.y + box.h / 2 + 4, { mono: true }); DAL.text(ctx, '−1.0', 4, box.y + box.h, { mono: true });
+    for (let i = 0; i <= 10; i++) DAL.text(ctx, (i * 2) + ' ms', box.x + i / 10 * box.w, h - 4, { align: i === 10 ? 'right' : i === 0 ? 'left' : 'center' });
+  } });
+  const spec1 = DAL.canvas('#spec1', { height: 170, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 };
+    const x = render(); const db = DAL.spectrumDb(x, 8192, { offset: 2000 });
+    DAL.drawSpectrum(ctx, db, box, { sr: SR, dbMin: -80, dbMax: 0, fill: true });
+    DAL.text(ctx, 'frequency content (spectrum)', box.x + box.w - 6, box.y + 14, { align: 'right' });
+  } });
+  function update() {
+    wave1.redraw(); spec1.redraw(); player.refresh();
+    const f = toHz(freq.value), a = amp.value;
+    const midi = DAL.hzToMidi(f), nearest = Math.round(midi), cents = Math.round((midi - nearest) * 100);
+    DAL.readout('#r1', `frequency <b>${DAL.fmt.hz(f)}</b>   period <b>${DAL.fmt.ms(1000 / f)}</b>   ≈ ${DAL.noteName(nearest)} ${cents >= 0 ? '+' : ''}${cents} cents\namplitude <b>${a.toFixed(3)}</b> of full scale = <b>${DAL.fmt.db(DAL.db(a))}</b>   (0 dBFS = 1.0 = the loudest value)`);
+  }
+  update();
+
+  // ---- decibel ------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  const amp2 = DAL.slider(c2, { label: 'amplitude (linear)', min: 0, max: 1, step: 0.0005, value: 0.5, width: 320, fmt: v => v.toFixed(4), onChange: () => db1.redraw() });
+  const db1 = DAL.canvas('#db1', { height: 150, draw: (ctx, w, h) => {
+    const a = amp2.value, d = DAL.db(a);
+    const box = { x: 150, y: 14, w: w - 170, h: 40 };
+    // linear bar
+    DAL.text(ctx, 'linear amplitude', 10, box.y + 25, { size: 13, color: DAL.color.text() });
+    ctx.fillStyle = '#1f2733'; ctx.fillRect(box.x, box.y, box.w, box.h);
+    ctx.fillStyle = DAL.color.in(); ctx.fillRect(box.x, box.y, box.w * a, box.h);
+    for (let i = 0; i <= 10; i++) DAL.text(ctx, (i / 10).toFixed(1), box.x + i / 10 * box.w, box.y + box.h + 14, { align: 'center', mono: true });
+    // dB bar
+    const box2 = { x: 150, y: 84, w: w - 170, h: 40 };
+    const dmin = -90;
+    DAL.text(ctx, 'decibels (dBFS)', 10, box2.y + 25, { size: 13, color: DAL.color.text() });
+    ctx.fillStyle = '#1f2733'; ctx.fillRect(box2.x, box2.y, box2.w, box2.h);
+    const frac = DAL.clamp((d - dmin) / -dmin, 0, 1);
+    ctx.fillStyle = DAL.color.out(); ctx.fillRect(box2.x, box2.y, box2.w * frac, box2.h);
+    for (let dd = dmin; dd <= 0; dd += 10) DAL.text(ctx, dd, box2.x + (dd - dmin) / -dmin * box2.w, box2.y + box2.h + 14, { align: 'center', mono: true });
+    DAL.text(ctx, a.toFixed(4), box.x + box.w * a + 6, box.y + 26, { color: '#fff', mono: true, size: 13 });
+    DAL.text(ctx, DAL.fmt.db(d), box2.x + box2.w * frac + 6, box2.y + 26, { color: '#fff', mono: true, size: 13 });
+  } });
+
+  // ---- harmonics -------------------------------------------------------------------
+  const c3 = document.getElementById('c3');
+  const harm = DAL.slider(c3, { label: 'harmonics', min: 1, max: 40, step: 1, value: 1, width: 260, onChange: () => { wave3.redraw(); spec3.redraw(); player3.refresh(); } });
+  const render3 = () => { const n = Math.round(DUR * SR), x = new Float32Array(n), H = harm.value; for (let k = 1; k <= H; k++) { const s = DAL.sine(220 * k, n, SR, 0.5 / k); for (let i = 0; i < n; i++) x[i] += s[i]; } return x; };
+  const player3 = DAL.player(document.getElementById('p3'), { label: 'Play', loop: true, sr: SR, render: render3 });
+  const wave3 = DAL.canvas('#wave3', { height: 160, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawGrid(ctx, box, { rows: 4, cols: 10 }); DAL.drawWave(ctx, render3().subarray(0, Math.round(0.0136 * SR)), box, { lineWidth: 2 }); } });
+  const spec3 = DAL.canvas('#spec3', { height: 150, draw: (ctx, w, h) => { const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; DAL.drawSpectrum(ctx, DAL.spectrumDb(render3(), 8192), box, { sr: SR, dbMin: -70, dbMax: 0, fill: true, fmin: 100 }); } });
+})();
+</script>
+</body>
+</html>

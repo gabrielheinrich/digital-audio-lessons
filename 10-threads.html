@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Threads and cores</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Threads and cores: who computes what, and when</h1>
+    <p class="lead">A DAW is several programs running at once. One of them has a deadline every few milliseconds (the audio thread), the others do not. Understanding that split explains most "why is my DAW clicking at 40 % CPU" questions.</p>
+  </header>
+
+  <section class="card">
+    <h2>The threads inside a DAW</h2>
+    <div class="row">
+      <div class="col">
+        <table>
+          <tr><th>Thread</th><th>Job</th><th>Deadline</th></tr>
+          <tr><td><b style="color:var(--err)">audio thread</b></td><td>the callback from the <a href="09-buffers.html">buffers page</a>: render every track, run every plugin, mix</td><td>hard: the next buffer, every 1–20 ms</td></tr>
+          <tr><td><b style="color:var(--in)">worker threads</b></td><td>helpers the audio thread hands independent tracks to, one per core</td><td>same deadline, in parallel</td></tr>
+          <tr><td><b style="color:var(--ok)">disk thread</b></td><td>streams sample-library data and audio regions from the SSD into RAM, ahead of time</td><td>soft: seconds ahead</td></tr>
+          <tr><td><b style="color:var(--out)">UI thread</b></td><td>draws meters, waveforms, knob moves; reacts to mouse and keyboard</td><td>none: 30–60 frames per second is nice, not required</td></tr>
+          <tr><td>background</td><td>autosave, plugin scanning, analysis, bouncing offline</td><td>none</td></tr>
+        </table>
+      </div>
+      <div class="col-narrow" style="flex-basis:330px">
+        <h3>Rules of the audio thread</h3>
+        <ul class="small">
+          <li>never wait for anything (a lock, the disk, the network, the UI)</li>
+          <li>never ask the operating system for memory</li>
+          <li>never do anything whose duration is unpredictable</li>
+          <li>get real-time priority: the OS interrupts everything else for it</li>
+        </ul>
+        <p class="small muted">A plugin that breaks these rules works fine at 1024 samples and clicks at 64. The UI thread and the audio thread talk through small lock-free queues: the knob you turn goes into a queue, the audio thread picks it up at the start of its next block, and the meter values travel back the same way. That is why meters lag a little behind the sound.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Spreading tracks over cores</h2>
+    <p class="muted">Tracks that do not depend on each other can be rendered on different cores at the same time. But the plugins <i>on one track</i> run one after another, so a single heavy track cannot be split. Play with the numbers: the deadline is the buffer size, each bar is a track's processing time, lanes are cores.</p>
+    <div class="controls" id="c2"></div>
+    <canvas id="w2" height="260"></canvas>
+    <div class="readout" id="r2"></div>
+    <div class="legend"><span><i style="background:var(--in)"></i>ordinary tracks</span><span><i style="background:var(--err)"></i>the heavy track (serial plugin chain)</span><span><i style="background:#fff"></i>deadline</span></div>
+    <p class="note"><b>Why the CPU meter lies:</b> the operating system's meter averages over all cores and over time. Eight cores with one of them at 100 % reads "12 %". The DAW's own performance meter usually shows the <i>worst</i> core or the time used per buffer, which is the number that matters.</p>
+  </section>
+
+  <section class="card">
+    <h2>What this means in practice</h2>
+    <ul>
+      <li><b>One giant instrument track</b> (a full orchestral template in one multitimbral instance) is the worst case: one core does everything. Several instances over several tracks let the DAW spread the work.</li>
+      <li><b>Buses and sends</b> create dependencies: a reverb bus can only start when all the tracks feeding it are done. Long chains of buses serialize the work.</li>
+      <li><b>Freezing or bouncing</b> a track turns its computation into a file read: almost free for the audio thread, handled by the disk thread.</li>
+      <li><b>Bigger buffer while mixing</b> helps because the deadline grows while the work stays the same.</li>
+      <li><b>"Anticipative" or "pre-render" processing</b> (Reaper, Logic, Cubase ASIO-Guard): tracks that are not live input are rendered seconds ahead on worker threads with a huge effective buffer; only the armed, live track runs on the tight deadline. This is why some DAWs cope with far more plugins at small buffers.</li>
+    </ul>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: a block's journey through the engine <span class="lvl">optional</span></summary>
+    <pre class="code" data-title="engine loop, simplified">on audio callback (deadline = bufferSize / sampleRate):
+    graph = tracks sorted so that every bus comes after the tracks feeding it
+    for each "level" of the graph (tracks with no unfinished inputs):
+        hand the tracks of this level to the worker pool      <span class="c"># one per core, in parallel</span>
+        wait until all of them are done                       <span class="c"># the only waiting allowed: on our own workers</span>
+    master chain, then copy the result into the driver's buffer
+    <span class="c"># everything above must complete before the driver asks again</span></pre>
+    <p>Two details that cause real-world trouble: <b>priority inversion</b> (the audio thread waits on something a low-priority thread holds, and the OS does not know it should hurry that thread) and <b>denormal numbers</b> (floats so close to zero that the CPU slows down by 100× handling them, typically in a reverb tail; plugins add tiny noise or set a CPU flag to avoid them).</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const c2 = document.getElementById('c2');
+  const nTracks = DAL.slider(c2, { label: 'tracks', min: 1, max: 32, step: 1, value: 12, width: 180, onChange: redo });
+  const cores = DAL.slider(c2, { label: 'cores', min: 1, max: 12, step: 1, value: 4, width: 180, onChange: draw });
+  const buf = DAL.buttons(c2, { label: 'buffer', value: 256, options: [64, 128, 256, 512, 1024].map(v => ({ value: v, label: String(v) })), onChange: draw });
+  const heavy = DAL.slider(c2, { label: 'heaviest track (ms, serial plugin chain)', min: 0.2, max: 12, step: 0.1, value: 3, width: 240, fmt: v => v.toFixed(1) + ' ms', onChange: draw });
+  const avg = DAL.slider(c2, { label: 'ordinary track (ms, average)', min: 0.1, max: 4, step: 0.1, value: 0.8, width: 220, fmt: v => v.toFixed(1) + ' ms', onChange: draw });
+  let rnd = [];
+  function redo() { rnd = Array.from({ length: 64 }, () => 0.5 + Math.random()); draw(); }
+  function schedule() {
+    const costs = []; for (let i = 0; i < nTracks.value; i++) costs.push({ i, ms: i === 0 ? heavy.value : avg.value * rnd[i] });
+    const sorted = costs.slice().sort((a, b) => b.ms - a.ms); // longest first
+    const lanes = Array.from({ length: cores.value }, () => ({ t: 0, items: [] }));
+    sorted.forEach(c => { const lane = lanes.reduce((a, b) => a.t <= b.t ? a : b); lane.items.push({ ...c, start: lane.t }); lane.t += c.ms; });
+    return lanes;
+  }
+  const w2 = DAL.canvas('#w2', { height: 260, draw: (ctx, w, h) => {
+    const lanes = schedule(), deadline = buf.value / 48000 * 1000;
+    const box = { x: 60, y: 10, w: w - 80, h: h - 36 };
+    const maxMs = Math.max(deadline * 1.25, ...lanes.map(l => l.t * 1.05));
+    const fx = ms => box.x + ms / maxMs * box.w, laneH = box.h / lanes.length;
+    lanes.forEach((l, k) => {
+      const y = box.y + k * laneH; ctx.fillStyle = k % 2 ? '#151a23' : '#181e28'; ctx.fillRect(box.x, y, box.w, laneH);
+      DAL.text(ctx, 'core ' + (k + 1), box.x - 6, y + laneH / 2 + 4, { align: 'right' });
+      l.items.forEach(it => { ctx.fillStyle = it.i === 0 ? DAL.color.err() : DAL.color.in(); ctx.globalAlpha = it.i === 0 ? 1 : 0.5 + 0.5 * (it.i % 3) / 3; ctx.fillRect(fx(it.start) + 1, y + 4, Math.max(1, fx(it.start + it.ms) - fx(it.start) - 2), laneH - 8); ctx.globalAlpha = 1; });
+    });
+    ctx.strokeStyle = '#fff'; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(fx(deadline), box.y); ctx.lineTo(fx(deadline), box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    DAL.text(ctx, 'deadline ' + deadline.toFixed(2) + ' ms (' + buf.value + ' @ 48 kHz)', fx(deadline) + 5, box.y + 12, { color: '#fff' });
+    for (let ms = 0; ms <= maxMs; ms += maxMs > 10 ? 5 : 1) DAL.text(ctx, ms + ' ms', fx(ms), h - 6, { align: 'center' });
+    const total = Math.max(...lanes.map(l => l.t)), sum = lanes.reduce((a, l) => a + l.t, 0);
+    const osMeter = sum / (deadline * cores.value) * 100, worst = total / deadline * 100;
+    DAL.readout('#r2', `all tracks together: ${sum.toFixed(1)} ms of work per block, spread over ${cores.value} core${cores.value > 1 ? 's' : ''} → the slowest core finishes at <b>${total.toFixed(1)} ms</b>\nOS CPU meter would read ≈ <b>${Math.min(100, osMeter).toFixed(0)} %</b>   the audio engine is at <b class="${worst > 100 ? 'err' : worst > 80 ? 'out' : 'ok'}">${worst.toFixed(0) } % of the deadline</b>${worst > 100 ? ' → dropouts' : ''}${heavy.value > deadline ? '\n<span class="err">the heavy track alone is longer than the deadline: no number of cores can help, only a bigger buffer or a lighter chain</span>' : ''}`);
+  } });
+  function draw() { w2.redraw(); }
+  redo();
+})();
+</script>
+</body>
+</html>

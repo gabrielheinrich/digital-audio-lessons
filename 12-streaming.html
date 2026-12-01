@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sample libraries and latency compensation</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="content">
+  <header class="page-head">
+    <h1>Sample libraries, disk streaming and plugin delay compensation</h1>
+    <p class="lead">Two things every orchestral template runs into: a library that is far bigger than your RAM, and plugins that need to look into the future. Both are solved with the same tool, a buffer, used in two different ways.</p>
+  </header>
+
+  <section class="card">
+    <h2>Streaming: the first bit from RAM, the rest from disk</h2>
+    <p class="muted">A string library can be 100 GB. Nobody loads that into memory. The sampler loads only the <b>first few hundred milliseconds of every sample</b> (the preload buffer) into RAM. When a note starts, that snippet plays immediately while the disk thread fetches the rest, which has to arrive before the snippet runs out.</p>
+    <div class="blocks">
+      <div class="blk">SSD<small>whole library</small></div><span class="arr">→ disk thread →</span>
+      <div class="blk in">preload buffers in RAM<small>first ~100 ms of every sample</small></div><span class="arr">→</span>
+      <div class="blk hi">voice<small>plays RAM part, then streamed part</small></div><span class="arr">→</span>
+      <div class="blk out">mixer</div>
+    </div>
+    <div class="controls" id="c1"></div>
+    <canvas id="w1" height="200"></canvas>
+    <div class="readout" id="r1"></div>
+    <p class="note">The preload size knob in Kontakt and friends trades RAM against safety: a bigger preload survives a slower or busier disk. "Disk overload" messages mean the streamed part did not arrive before the preload ran out. A sample library on an external spinning drive is a classic cause; an internal SSD rarely is.</p>
+  </section>
+
+  <section class="card">
+    <h2>Plugin delay compensation (PDC)</h2>
+    <p class="muted">Some plugins need to look ahead (a limiter that must know a peak is coming, a linear-phase EQ, a convolution reverb computed in blocks). To do that they hold the audio back by a few milliseconds. If one track is held back and the others are not, they drift apart. The DAW fixes it by delaying <i>every other track</i> by the same amount, so that everything lines up again, later. Hear the drum loop played against a copy of itself that goes through a "lookahead" plugin.</p>
+    <div class="controls" id="c2"></div>
+    <div class="btnrow" id="p2"></div>
+    <canvas id="w2" height="220"></canvas>
+    <div class="legend"><span><i style="background:var(--in)"></i>track A (dry)</span><span><i style="background:var(--out)"></i>track B (through the plugin with latency)</span></div>
+    <div class="readout" id="r2"></div>
+    <p class="note real">Every plugin reports its latency to the host; the host delays all the other paths to match. Latency on the master bus (a mastering limiter) delays <i>everything</i>, including what you play live through the DAW, which is why DAWs offer a "low latency mode" that temporarily bypasses high-latency plugins while recording.</p>
+  </section>
+
+  <section class="card">
+    <h2>Typical latencies you add without noticing</h2>
+    <table>
+      <tr><th>Plugin type</th><th>Why it needs lookahead</th><th>Typical</th></tr>
+      <tr><td>Brickwall / true-peak limiter</td><td>must start turning down before the peak arrives</td><td class="mono">1–5 ms</td></tr>
+      <tr><td>Linear-phase EQ</td><td>a symmetric filter: half of it is "in the future"</td><td class="mono">20–100 ms</td></tr>
+      <tr><td>Convolution reverb</td><td>FFT blocks (zero-latency versions use a tiny first block)</td><td class="mono">0–20 ms</td></tr>
+      <tr><td>Oversampling saturator</td><td>the up/down conversion filters</td><td class="mono">0.5–3 ms</td></tr>
+      <tr><td>Pitch correction, spectral tools</td><td>FFT analysis needs a whole window before it can decide</td><td class="mono">20–200 ms</td></tr>
+      <tr><td>Hardware inserts</td><td>trip through converters and cables</td><td class="mono">1–3 ms</td></tr>
+    </table>
+  </section>
+
+  <details class="deeper">
+    <summary>Deeper: RAM and disk arithmetic for a big template <span class="lvl">optional</span></summary>
+    <p>With the sliders above: preload bytes = samples × preload seconds × sample rate × bytes per sample (× channels). A 60 000-sample library at 24-bit stereo with 120 ms preload needs about 2.5 GB of RAM before a single note is played; that is the "loading…" bar. Disk bandwidth = voices × sample rate × bytes per sample × channels: 400 streaming stereo voices at 48 kHz / 24-bit need about 115 MB/s and, more importantly, thousands of small reads per second. SSDs are good at small reads; spinning disks are not, no matter their headline speed.</p>
+  </details>
+</main>
+<script src="js/samples-data.js"></script>
+<script src="js/common.js"></script>
+<script>
+(function () {
+  const SR = DAL.sr();
+  // ---- streaming ---------------------------------------------------------------------
+  const c1 = document.getElementById('c1');
+  const nS = DAL.slider(c1, { label: 'samples in the library', min: 1000, max: 200000, step: 1000, value: 60000, width: 220, fmt: v => v.toLocaleString('en'), onChange: draw1 });
+  const pre = DAL.slider(c1, { label: 'preload per sample', min: 10, max: 500, step: 10, value: 120, width: 200, unit: 'ms', onChange: draw1 });
+  const diskLat = DAL.slider(c1, { label: 'disk response time (busy disk = slow)', min: 1, max: 600, step: 1, value: 40, width: 240, unit: 'ms', onChange: draw1 });
+  const voices = DAL.slider(c1, { label: 'streaming voices', min: 10, max: 1000, step: 10, value: 300, width: 200, onChange: draw1 });
+  const w1 = DAL.canvas('#w1', { height: 200, draw: (ctx, w, h) => {
+    const box = { x: 70, y: 16, w: w - 90, h: h - 44 };
+    const total = 800, fx = ms => box.x + ms / total * box.w;
+    const preMs = pre.value, lat = diskLat.value, ok = lat < preMs;
+    // timeline for one note
+    DAL.text(ctx, 'one note', box.x - 8, box.y + 34, { align: 'right' });
+    ctx.fillStyle = DAL.color.in(); ctx.fillRect(fx(0), box.y + 20, fx(preMs) - fx(0), 24);
+    DAL.text(ctx, 'from RAM (preload ' + preMs + ' ms)', fx(0) + 6, box.y + 36, { color: '#06202a' });
+    ctx.fillStyle = ok ? DAL.color.out() : DAL.color.err(); ctx.fillRect(fx(preMs), box.y + 20, fx(total) - fx(preMs), 24);
+    DAL.text(ctx, ok ? 'streamed from disk' : 'nothing has arrived yet → silence / click', fx(preMs) + 6, box.y + 36, { color: '#222' });
+    DAL.text(ctx, 'disk', box.x - 8, box.y + 84, { align: 'right' });
+    ctx.fillStyle = '#3a4458'; ctx.fillRect(fx(0), box.y + 70, fx(lat) - fx(0), 24);
+    DAL.text(ctx, 'request sent at note-on … data arrives after ' + lat + ' ms', fx(0) + 6, box.y + 86, { color: '#fff' });
+    ctx.strokeStyle = ok ? DAL.color.ok() : DAL.color.err(); ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(fx(lat), box.y + 10); ctx.lineTo(fx(lat), box.y + box.h); ctx.stroke(); ctx.setLineDash([]);
+    for (let ms = 0; ms <= total; ms += 100) DAL.text(ctx, ms + ' ms', fx(ms), h - 8, { align: 'center' });
+    const bytesPer = 3 * 2, ram = nS.value * preMs / 1000 * 48000 * bytesPer, bw = voices.value * 48000 * bytesPer;
+    DAL.readout('#r1', `RAM for preloads: ${nS.value.toLocaleString('en')} samples × ${preMs} ms × 48 kHz × 6 bytes (24-bit stereo) = <b>${DAL.fmt.bytes(ram)}</b>\ndisk bandwidth while playing: ${voices.value} voices × 48 000 × 6 bytes = <b>${DAL.fmt.bytes(bw)}/s</b>   ${bw > 400e6 ? '<span class="err">(beyond a SATA SSD)</span>' : bw > 100e6 ? '<span class="out">(too much for a spinning disk)</span>' : ''}\n<span class="${ok ? 'ok' : 'err'}">${ok ? 'the disk answers ' + (preMs - lat) + ' ms before the preload runs out: safe' : 'the preload runs out ' + (lat - preMs) + ' ms before the disk answers: DISK OVERLOAD'}</span>`);
+  } });
+  function draw1() { w1.redraw(); }
+  draw1();
+
+  // ---- PDC ----------------------------------------------------------------------------
+  const c2 = document.getElementById('c2');
+  let loop = null;
+  const lat2 = DAL.slider(c2, { label: 'plugin latency on track B', min: 0, max: 40, step: 0.5, value: 6, width: 240, fmt: v => v.toFixed(1) + ' ms (' + Math.round(v / 1000 * SR) + ' samples)', onChange: update2 });
+  const pdc = DAL.toggle(c2, { label: 'plugin delay compensation (the DAW delays track A to match)', value: false, onChange: update2 });
+  const render2 = () => {
+    if (!loop) return null; const d = Math.round(lat2.value / 1000 * SR), n = loop.length;
+    const l = new Float32Array(n), r = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const a = pdc.value ? (loop[i - d] || 0) : loop[i]; const b = loop[i - d] || 0; l[i] = 0.5 * (a + b); r[i] = l[i]; }
+    return { l, r };
+  };
+  const p2 = DAL.player(document.getElementById('p2'), { label: 'Play A + B', loop: true, render: render2 });
+  const w2 = DAL.canvas('#w2', { height: 220, draw: (ctx, w, h) => {
+    const box = { x: 10, y: 8, w: w - 20, h: h - 16 }; if (!loop) return; DAL.drawGrid(ctx, box, { rows: 4, cols: 8 });
+    const d = Math.round(lat2.value / 1000 * SR), start = Math.floor(0.0 * SR), win = Math.round(0.12 * SR);
+    const a = new Float32Array(win), b = new Float32Array(win);
+    for (let i = 0; i < win; i++) { a[i] = pdc.value ? (loop[start + i - d] || 0) : loop[start + i]; b[i] = loop[start + i - d] || 0; }
+    DAL.drawWave(ctx, a, { x: box.x, y: box.y, w: box.w, h: box.h / 2 - 4 }, { color: DAL.color.in() });
+    DAL.drawWave(ctx, b, { x: box.x, y: box.y + box.h / 2 + 4, w: box.w, h: box.h / 2 - 4 }, { color: DAL.color.out() });
+    DAL.text(ctx, 'first 120 ms: the kick drum on both tracks', box.x + box.w - 8, box.y + 14, { align: 'right' });
+    DAL.text(ctx, pdc.value ? 'A, delayed by the DAW to match B' : 'A, unchanged', box.x + 8, box.y + 14, { color: DAL.color.in() });
+    DAL.text(ctx, 'B, ' + lat2.value + ' ms late because of the plugin', box.x + 8, box.y + box.h / 2 + 18, { color: DAL.color.out() });
+  } });
+  function update2() { w2.redraw(); p2.refresh(); DAL.readout('#r2', pdc.value ? `<span class="ok">aligned</span>: both tracks are now ${lat2.value} ms late, together. You notice nothing, except that everything you play live through the DAW arrives ${lat2.value} ms later too.` : `<span class="err">misaligned by ${lat2.value} ms</span>: ${lat2.value < 1 ? 'a slight comb-filter hollowness' : lat2.value < 15 ? 'a flam / hollow comb-filtered sound' : 'an audible double hit'}`); }
+  DAL.sample('drum_loop').then(x => { loop = x; update2(); });
+})();
+</script>
+</body>
+</html>
